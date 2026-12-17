@@ -20,6 +20,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from PIL import Image, ImageOps
+from starlette.concurrency import run_in_threadpool
 
 import bot
 import branding
@@ -94,6 +96,10 @@ def connect():
         CREATE TABLE IF NOT EXISTS launch_curve_drafts(
             chain TEXT NOT NULL, contract TEXT NOT NULL, configuration TEXT NOT NULL,
             updated_by INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(chain,contract)
+        );
+        CREATE TABLE IF NOT EXISTS launch_coin_logos(
+            chain TEXT NOT NULL, contract TEXT NOT NULL, png BLOB NOT NULL, revision TEXT NOT NULL,
             PRIMARY KEY(chain,contract)
         );
         CREATE TABLE IF NOT EXISTS launch_coin(id INTEGER PRIMARY KEY CHECK(id=1),chain TEXT,contract TEXT);
@@ -433,7 +439,10 @@ def launch_coin(user=Depends(authorize), db=Depends(database)):
     coin = db.execute("SELECT chain, contract FROM launch_coin WHERE id=1").fetchone()
     if coin is None:
         return {"status": "unconfigured"}
-    return {**dict(coin), **market_watch.snapshot(coin["chain"], coin["contract"])}
+    logo = db.execute("SELECT revision FROM launch_coin_logos WHERE chain=? AND contract=?",
+                      (coin["chain"], coin["contract"])).fetchone()
+    return {**dict(coin), "logo_revision": logo[0] if logo else None,
+            **market_watch.snapshot(coin["chain"], coin["contract"])}
 
 
 @app.put("/api/linked/launch-coin")
@@ -449,6 +458,53 @@ def remove_launch_coin(admin=Depends(linked_admin), db=Depends(database)):
     with db:
         db.execute("DELETE FROM launch_coin WHERE id=1")
     return {"removed": True}
+
+
+def normalize_token_logo(data):
+    try:
+        with Image.open(io.BytesIO(data), formats=["PNG", "JPEG", "WEBP"]) as source:
+            if source.width > 4096 or source.height > 4096 or getattr(source, "is_animated", False):
+                raise ValueError("Unsupported image dimensions or frames.")
+            image = ImageOps.exif_transpose(source).convert("RGBA")
+            image.thumbnail((256, 256), Image.Resampling.LANCZOS)
+            logo = Image.new("RGBA", (256, 256))
+            logo.paste(image, ((256 - image.width) // 2, (256 - image.height) // 2))
+            output = io.BytesIO()
+            logo.save(output, "PNG", optimize=True)
+            return output.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
+        raise HTTPException(422, "Choose a PNG, JPEG, or WebP image up to 4096 pixels per side.") from error
+
+
+@app.put("/api/linked/launch-coin/logo/{chain}/{contract}")
+async def save_token_logo(chain: str, contract: str, request: Request,
+                          admin=Depends(linked_admin), db=Depends(database)):
+    payload = bytearray()
+    async for chunk in request.stream():
+        if len(payload) + len(chunk) > 2 * 1024 * 1024:
+            raise HTTPException(413, "The image must be 2 MB or smaller.")
+        payload.extend(chunk)
+    png = await run_in_threadpool(normalize_token_logo, payload)
+    revision = hashlib.sha256(png).hexdigest()[:16]
+    with db:
+        saved = db.execute(
+            "INSERT INTO launch_coin_logos(chain,contract,png,revision) "
+            "SELECT chain,contract,?,? FROM launch_coin WHERE id=1 AND chain=? AND contract=? "
+            "ON CONFLICT(chain,contract) DO UPDATE SET png=excluded.png,revision=excluded.revision",
+            (png, revision, chain, contract.lower()),
+        )
+        if saved.rowcount != 1:
+            raise HTTPException(409, "The featured token changed. Reopen the card and try again.")
+    return {"logo_revision": revision}
+
+
+@app.get("/api/token-logos/{chain}/{contract}.png")
+def token_logo(chain: str, contract: str, db=Depends(database)):
+    logo = db.execute("SELECT png FROM launch_coin_logos WHERE chain=? AND contract=?",
+                      (chain, contract.lower())).fetchone()
+    if logo is None:
+        raise HTTPException(404, "Token logo unavailable.")
+    return Response(logo[0], media_type="image/png")
 
 
 class CurveDraft(BaseModel):

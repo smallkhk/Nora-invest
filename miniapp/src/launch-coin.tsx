@@ -5,7 +5,7 @@ type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
 type Candle = [number, number, number, number, number];
 type Coin = {
   status: 'unconfigured' | 'awaiting_pool' | 'unavailable' | 'live';
-  chain?: 'ethereum' | 'bsc'; contract?: string; name?: string; symbol?: string; candles?: Candle[]; price?: string;
+  chain?: 'ethereum' | 'bsc'; contract?: string; logo_revision?: string | null; name?: string; symbol?: string; candles?: Candle[]; price?: string;
   change?: number; volume?: number; liquidity?: number; updated?: number; chart?: string;
 };
 
@@ -80,9 +80,34 @@ export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
     }
   }
 
+  const logoPath = coin?.chain && coin.contract ? `/api/token-logos/${coin.chain}/${coin.contract}.png` : '';
+  async function uploadLogo(file: File) {
+    if (!coin?.chain || !coin.contract) return;
+    setError('');
+    if (file.size > 2 * 1024 * 1024) {
+      setError('Choose an image that is 2 MB or smaller.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await api<{logo_revision: string}>(
+        `/api/linked/launch-coin/logo/${coin.chain}/${coin.contract}`,
+        {method: 'PUT', headers: {'Content-Type': 'application/octet-stream'}, body: file},
+      );
+      setCoin(previous => previous && {...previous, logo_revision: saved.logo_revision});
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not upload the logo.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (!admin && (!coin || coin.status === 'unconfigured')) return null;
   return <section className="card">
-    <div className="section-head"><h2>{coin?.name || coin?.symbol || 'Featured token'}</h2>{admin && <button onClick={() => {
+    <div className="section-head"><h2 style={{display: 'flex', gap: 8, alignItems: 'center'}}>
+      {coin?.logo_revision && <img src={logoPath + '?v=' + coin.logo_revision} width={32} height={32} alt=""/>}
+      {coin?.name || coin?.symbol || 'Featured token'}
+    </h2>{admin && <button onClick={() => {
       setChain(coin?.chain ?? 'ethereum'); setContract(coin?.contract ?? ''); setEditing(!editing);
     }}>{editing ? 'Cancel' : 'Configure'}</button>}</div>
     {editing && <form onSubmit={event => {event.preventDefault(); void changeConfig('PUT');}}>
@@ -95,6 +120,17 @@ export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
       {coin?.contract && <button type="button" disabled={saving} onClick={() => void changeConfig('DELETE')}>Remove coin</button>}
       {error && <p role="alert">{error}</p>}
     </form>}
+    {admin && editing && logoPath && <div className="receipt">
+      <label>Token logo<input type="file" accept="image/png,image/jpeg,image/webp" disabled={saving}
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) void uploadLogo(file);
+        }}/></label>
+      <p className="muted">PNG, JPEG, or WebP · up to 2 MB</p>
+      {coin?.logo_revision && <label>Public logo URL<input readOnly value={window.location.origin + logoPath}
+        onFocus={event => event.target.select()}/></label>}
+    </div>}
     {admin && coin?.chain && coin.contract && <>
       <button aria-expanded={planning} onClick={() => setPlanning(!planning)}>
         {planning ? 'Hide curve setup' : 'Bonding curve setup'}
