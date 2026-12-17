@@ -112,3 +112,37 @@ export function LinkedInbox({api,admin,requestId,initialTicket}: {api:Api;admin:
     </section>}
   </>;
 }
+
+export function SupportPreview({api, open}: {api: Api; open: (id?: number) => void}) {
+  const [preview, setPreview] = useState<{ticket: Ticket; message?: Thread['messages'][number]}>();
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    async function refreshPreview() {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const tickets = await api<Ticket[]>('/api/linked/support');
+        const ticket = tickets.find(item => item.status === 'open') ?? tickets[0];
+        const thread = ticket ? await api<Thread>('/api/linked/support/' + ticket.id) : undefined;
+        if (active) setPreview(ticket ? {ticket, message: thread?.messages.slice(-1)[0]} : undefined);
+      } catch {
+        // The support screen still provides manual access if background refresh fails.
+      } finally {
+        pending = false;
+      }
+    }
+    void refreshPreview();
+    const timer = window.setInterval(refreshPreview, 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [api]);
+  return <section className="card">
+    <div className="section-head"><h2>💬 Live support</h2>
+      <button onClick={() => open(preview?.ticket.id)}>{preview ? 'Open chat' : 'Contact support'}</button>
+    </div>
+    {preview?.message && <p style={{overflowWrap: 'anywhere'}}>
+      <b>{preview.message.staff ? 'Support' : 'You'}</b> · {preview.message.body.slice(0, 120)}
+      {preview.message.body.length > 120 ? '…' : ''}
+    </p>}
+  </section>;
+}

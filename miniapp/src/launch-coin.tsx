@@ -69,7 +69,12 @@ export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
       <dl><dt>24h change</dt><dd>{coin.change == null ? '—' : `${coin.change}%`}</dd>
       <dt>24h volume</dt><dd>{money(coin.volume)}</dd>
       <dt>Pool liquidity</dt><dd>{money(coin.liquidity)}</dd></dl>
-      {coin.chart && <a href={coin.chart} target="_blank" rel="noreferrer">Open live chart ↗</a>}
+       {coin.chart && <>
+        <iframe key={coin.chart} title={`${coin.symbol || 'Launch coin'} live price chart`}
+          src={coin.chart + '?embed=1&theme=dark&info=0&trades=0'}
+          loading="lazy" referrerPolicy="no-referrer" width="100%" height={300} style={{border: 0}}/>
+        <a href={coin.chart} target="_blank" rel="noreferrer">Open full chart ↗</a>
+      </>}
       {coin.updated && <p className="muted">DEX Screener · Checked {new Date(coin.updated * 1000).toLocaleTimeString()}</p>}
     </>}
     {coin?.status === 'awaiting_pool' && <p className="muted">Waiting for an indexed trading pool.</p>}

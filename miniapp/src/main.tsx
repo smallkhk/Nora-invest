@@ -4,7 +4,7 @@ import {createRoot} from 'react-dom/client';
 import {ArrowDownLeft, ArrowUpRight, Bell, ChartPie, ChevronRight, CircleHelp, Eye, EyeOff, House, RefreshCw, ShieldCheck, UserRound, Wallet} from 'lucide-react';
 import {DEFAULT_THEME, FloatingBackground, FloatingObjects, getTheme, ThemeGallery} from './appearance';
 import './style.css';
-import {LinkedInbox} from './inbox';
+import {LinkedInbox, SupportPreview} from './inbox';
 import {LaunchCoin} from './launch-coin';
 import {Notifications} from './notifications';
 
@@ -202,13 +202,17 @@ function App(){
  {error&&<div role="alert" className="alert">{error} <button onClick={()=>void run(profile?()=>navigate(page):start)}>Retry</button></div>}
  {notice&&<p role="status" className="notice">{notice}</p>}
  {!profile?(busy?<div aria-label="Loading" className="skeleton"/>:<section className="card"><h1>Open in Telegram</h1><p>Use the Nora Invest development bot to open your demo account.</p><button onClick={()=>void run(start)}>Retry</button></section>):<>
- {page==='Home'&&<>{!profile.demo&&<LaunchCoin api={api} admin={profile.can_brand}/>}<section className="hero"><FloatingObjects/><div className="hero-top"><span>{profile.demo?"SIMULATED PORTFOLIO":brand.toUpperCase()+" PORTFOLIO"}</span><button className="eye" aria-label={hidden?'Reveal balance':'Hide balance'} onClick={()=>{setHidden(!hidden);localStorage.setItem('nora_balance_hidden',hidden?'0':'1');}}>{hidden?<EyeOff size={18}/>:<Eye size={18}/>}</button></div>
+ {page==='Home'&&<><section className="hero"><FloatingObjects/><div className="hero-top"><span>{profile.demo?"SIMULATED PORTFOLIO":brand.toUpperCase()+" PORTFOLIO"}</span><button className="eye" aria-label={hidden?'Reveal balance':'Hide balance'} onClick={()=>{setHidden(!hidden);localStorage.setItem('nora_balance_hidden',hidden?'0':'1');}}>{hidden?<EyeOff size={18}/>:<Eye size={18}/>}</button></div>
  <h1>{profile.demo?mask(money.format(estimate)):mask(current?.available||"0")+" "+(current?.symbol||asset)}</h1>
  <p>{profile.demo?"Estimated available · USD":"Available balance · synchronized with the bot ledger"}</p>
  <small>{profile.demo?`Fixed demo prices · ${portfolio?.prices.timestamp?.slice(0,10)} · stale`:"Tap an asset to see its balance and activity."}</small></section>
  <div className="greeting"><div><h2>Hello, {profile.name.split(' ')[0]}</h2><p className="muted">Account · {profile.identity}</p></div><button aria-label="Refresh balances" onClick={()=>void run(()=>load())}><RefreshCw size={17}/></button></div>
  <div className="quick"><button onClick={()=>{setMode('deposit');setLinkedMode('deposit');switchPage('Wallet');}}><ArrowDownLeft size={19}/> {profile.demo?"Deposit demo funds":"Deposit"}</button><button onClick={()=>switchPage('Support')}><CircleHelp size={19}/> Get help</button></div>
- {charts()}{balances()}<section className="card"><h2>Recent activity</h2><p className="muted">Review your ledger and request receipts.</p><button onClick={()=>switchPage('Activity')}>View activity</button></section></>}
+ {charts()}{balances()}<section className="card"><h2>Recent activity</h2><p className="muted">Review your ledger and request receipts.</p><button onClick={()=>switchPage('Activity')}>View activity</button></section>
+ {!profile.demo&&<>
+   <LaunchCoin api={api} admin={profile.can_brand}/>
+   <SupportPreview api={api} open={id=>{setSupportRequest(undefined);setSupportTicket(id);void run(()=>navigate('Support'));}}/>
+ </>}</>}
  {page==='Portfolio'&&<><h1>Portfolio</h1>{balances()}{current&&<section className="card"><div className="section-head"><h2>{current.name}</h2>{icon(current.network)}</div><dl><dt>Available</dt><dd>{mask(current.available)} {current.symbol}</dd><dt>Reserved</dt><dd>{mask(current.reserved)} {current.symbol}</dd><dt>Realized P/L</dt><dd>{mask(current.realized)} {current.symbol}</dd><dt>Unrealized P/L</dt><dd>Unavailable</dd><dt>Cost basis</dt><dd>Unavailable</dd></dl></section>}{charts()}</>}
  {page==='Wallet'&&!profile.demo&&<><h1>Wallet</h1>
  <div className="segments"><button aria-pressed={linkedMode==='deposit'} onClick={()=>setLinkedMode('deposit')}>Deposit</button><button aria-pressed={linkedMode==='withdrawal'} onClick={()=>setLinkedMode('withdrawal')}>Withdraw</button></div>
