@@ -29,6 +29,33 @@ export function LinkedInbox({api,admin,requestId,initialTicket}: {api:Api;admin:
     await refresh();
     if(initialTicket!==undefined)setThread(await api<Thread>('/api/linked/support/'+initialTicket));
   });},[admin,initialTicket]);
+  const threadId = thread?.id;
+  useEffect(() => {
+    if (busy || (admin && queue !== 'support')) return;
+    let active = true;
+    let pending = false;
+    const timer = window.setInterval(async () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        if (threadId !== undefined) {
+          const current = await api<Thread>('/api/linked/support/' + threadId);
+          if (active) setThread(previous => previous?.id === threadId ? current : previous);
+        } else if (admin) {
+          const current = await api<Overview>('/api/linked/inbox');
+          if (active) setOverview(current);
+        } else {
+          const current = await api<Ticket[]>('/api/linked/support');
+          if (active) setTickets(current);
+        }
+      } catch {
+        // Let manual refresh report request errors without interrupting an open draft.
+      } finally {
+        pending = false;
+      }
+    }, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [api, admin, busy, queue, threadId]);
   const list=admin?overview?.support||[]:tickets;
   const requests=overview?.requests.filter(row=>row.kind===queue)||[];
   async function submitTicket(resolve=false){
@@ -42,7 +69,7 @@ export function LinkedInbox({api,admin,requestId,initialTicket}: {api:Api;admin:
     setSelected(undefined);setAction('');setMessage('');await refresh();setFeedback(result.message);
   }
   return <>
-    <div className="section-head"><h1>{admin?'Admin inbox':'Support'}</h1><button disabled={busy} onClick={()=>void run(refresh)}>Refresh</button></div>
+    <div className="section-head"><h1>{admin?'Admin inbox':'Live support'}</h1><button disabled={busy} onClick={()=>void run(refresh)}>Refresh</button></div>
     {error&&<p className="alert" role="alert">{error}</p>}{feedback&&<p className="notice" role="status">{feedback}</p>}
     {admin&&<div className="inbox-tabs">{categories.map(([id,label])=><button key={id} aria-pressed={queue===id} onClick={()=>{setQueue(id);setComposing(false);setSelected(undefined);setThread(undefined);setMessage('');setAction('');}}>{label}<b>{overview?.counts[id]||0}</b></button>)}</div>}
     {admin&&(queue==='deposit'||queue==='withdrawal')&&<section className="card">

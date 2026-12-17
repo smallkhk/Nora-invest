@@ -25,6 +25,7 @@ import bot
 import branding
 import finance
 import inbox
+import market_watch
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = Path(os.getenv("NORA_DEMO_DB", str(ROOT / "nora_demo.sqlite3"))).resolve()
@@ -90,6 +91,7 @@ def connect():
     db = bot.open_store(DB, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.executescript("""
+        CREATE TABLE IF NOT EXISTS launch_coin(id INTEGER PRIMARY KEY CHECK(id=1),chain TEXT,contract TEXT);
         CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id INTEGER,expires INTEGER);
         CREATE TABLE IF NOT EXISTS launches(hash TEXT PRIMARY KEY,expires INTEGER);
         CREATE TABLE IF NOT EXISTS demo_ids(user_id INTEGER PRIMARY KEY, id_state TEXT DEFAULT 'Not started',
@@ -413,6 +415,35 @@ def linked_admin(user=Depends(authorize)):
     if not ADMIN or user != ADMIN:
         raise HTTPException(403, "This inbox is restricted to the admin.")
     return user
+
+
+class LaunchCoin(BaseModel):
+    chain: str = Field(pattern=r"^(ethereum|bsc)$")
+    contract: str = Field(pattern=r"^0x[0-9a-fA-F]{40}$")
+
+
+@app.get("/api/linked/launch-coin")
+def launch_coin(user=Depends(authorize), db=Depends(database)):
+    require_linked(user)
+    coin = db.execute("SELECT chain, contract FROM launch_coin WHERE id=1").fetchone()
+    if coin is None:
+        return {"status": "unconfigured"}
+    return {**dict(coin), **market_watch.snapshot(coin["chain"], coin["contract"])}
+
+
+@app.put("/api/linked/launch-coin")
+def update_launch_coin(body: LaunchCoin, admin=Depends(linked_admin), db=Depends(database)):
+    with db:
+        db.execute("INSERT OR REPLACE INTO launch_coin VALUES (1, ?, ?)",
+                   (body.chain, body.contract.lower()))
+    return {"saved": True}
+
+
+@app.delete("/api/linked/launch-coin")
+def remove_launch_coin(admin=Depends(linked_admin), db=Depends(database)):
+    with db:
+        db.execute("DELETE FROM launch_coin WHERE id=1")
+    return {"removed": True}
 
 
 class InboxReview(BaseModel):

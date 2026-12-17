@@ -1,9 +1,11 @@
+import {useCallback} from 'react';
 import React, {useEffect, useLayoutEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ArrowDownLeft, ArrowUpRight, Bell, ChartPie, ChevronRight, CircleHelp, Eye, EyeOff, House, RefreshCw, ShieldCheck, UserRound, Wallet} from 'lucide-react';
 import {DEFAULT_THEME, FloatingBackground, FloatingObjects, getTheme, ThemeGallery} from './appearance';
 import './style.css';
 import {LinkedInbox} from './inbox';
+import {LaunchCoin} from './launch-coin';
 import {Notifications} from './notifications';
 
 type Telegram = {initData?:string; colorScheme?:string; ready:()=>void; expand:()=>void; setHeaderColor?:(color:string)=>void; setBackgroundColor?:(color:string)=>void};
@@ -43,11 +45,11 @@ function App(){
  const [linkedDraft,setLinkedDraft]=useState<RequestRow>();
  const [operationKey,setOperationKey]=useState(()=>crypto.randomUUID());
 
- async function api<T>(path:string, options:RequestInit={}, key=token):Promise<T>{
+ const api = useCallback(async <T,>(path:string, options:RequestInit={}, key=token):Promise<T> => {
    const response=await fetch(path,{...options,headers:{'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{}),...options.headers}});
    if(!response.ok){const err=await response.json().catch(()=>({}));throw new Error(typeof err.detail==='string'?err.detail:'Check the information and try again.');}
    return response.json();
- }
+ }, [token]);
  const post=<T,>(url:string,body:unknown={},method='POST')=>api<T>(url,{method,body:JSON.stringify(body)});
  const run=async(fn:()=>Promise<void>)=>{setBusy(true);setError('');setNotice('');try{await fn();}catch(err){setError(err instanceof Error?err.message:'Request failed.');}finally{setBusy(false);}};
  async function load(key=token){
@@ -200,7 +202,7 @@ function App(){
  {error&&<div role="alert" className="alert">{error} <button onClick={()=>void run(profile?()=>navigate(page):start)}>Retry</button></div>}
  {notice&&<p role="status" className="notice">{notice}</p>}
  {!profile?(busy?<div aria-label="Loading" className="skeleton"/>:<section className="card"><h1>Open in Telegram</h1><p>Use the Nora Invest development bot to open your demo account.</p><button onClick={()=>void run(start)}>Retry</button></section>):<>
- {page==='Home'&&<><section className="hero"><FloatingObjects/><div className="hero-top"><span>{profile.demo?"SIMULATED PORTFOLIO":brand.toUpperCase()+" PORTFOLIO"}</span><button className="eye" aria-label={hidden?'Reveal balance':'Hide balance'} onClick={()=>{setHidden(!hidden);localStorage.setItem('nora_balance_hidden',hidden?'0':'1');}}>{hidden?<EyeOff size={18}/>:<Eye size={18}/>}</button></div>
+ {page==='Home'&&<>{!profile.demo&&<LaunchCoin api={api} admin={profile.can_brand}/>}<section className="hero"><FloatingObjects/><div className="hero-top"><span>{profile.demo?"SIMULATED PORTFOLIO":brand.toUpperCase()+" PORTFOLIO"}</span><button className="eye" aria-label={hidden?'Reveal balance':'Hide balance'} onClick={()=>{setHidden(!hidden);localStorage.setItem('nora_balance_hidden',hidden?'0':'1');}}>{hidden?<EyeOff size={18}/>:<Eye size={18}/>}</button></div>
  <h1>{profile.demo?mask(money.format(estimate)):mask(current?.available||"0")+" "+(current?.symbol||asset)}</h1>
  <p>{profile.demo?"Estimated available · USD":"Available balance · synchronized with the bot ledger"}</p>
  <small>{profile.demo?`Fixed demo prices · ${portfolio?.prices.timestamp?.slice(0,10)} · stale`:"Tap an asset to see its balance and activity."}</small></section>
