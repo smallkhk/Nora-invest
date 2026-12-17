@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react';
+import {CurveDraft} from './curve-draft';
 
 type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
 type Candle = [number, number, number, number, number];
@@ -43,6 +44,7 @@ function CandleChart({candles, symbol}: {candles: Candle[]; symbol: string}) {
 export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
   const [coin, setCoin] = useState<Coin>();
   const [editing, setEditing] = useState(false);
+  const [planning, setPlanning] = useState(false);
   const [chain, setChain] = useState('ethereum');
   const [contract, setContract] = useState('');
   const [error, setError] = useState('');
@@ -93,6 +95,12 @@ export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
       {coin?.contract && <button type="button" disabled={saving} onClick={() => void changeConfig('DELETE')}>Remove coin</button>}
       {error && <p role="alert">{error}</p>}
     </form>}
+    {admin && coin?.chain && coin.contract && <>
+      <button aria-expanded={planning} onClick={() => setPlanning(!planning)}>
+        {planning ? 'Hide curve setup' : 'Bonding curve setup'}
+      </button>
+      {planning && <CurveDraft key={coin.chain + coin.contract} api={api} chain={coin.chain} contract={coin.contract}/>}
+    </>}
     {coin?.status === 'live' && <>
       <h3>{coin.symbol} · ${coin.price}</h3>
       <dl><dt>24h change</dt><dd>{coin.change == null ? '—' : `${coin.change}%`}</dd>

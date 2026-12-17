@@ -91,6 +91,11 @@ def connect():
     db = bot.open_store(DB, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.executescript("""
+        CREATE TABLE IF NOT EXISTS launch_curve_drafts(
+            chain TEXT NOT NULL, contract TEXT NOT NULL, configuration TEXT NOT NULL,
+            updated_by INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(chain,contract)
+        );
         CREATE TABLE IF NOT EXISTS launch_coin(id INTEGER PRIMARY KEY CHECK(id=1),chain TEXT,contract TEXT);
         CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id INTEGER,expires INTEGER);
         CREATE TABLE IF NOT EXISTS launches(hash TEXT PRIMARY KEY,expires INTEGER);
@@ -444,6 +449,63 @@ def remove_launch_coin(admin=Depends(linked_admin), db=Depends(database)):
     with db:
         db.execute("DELETE FROM launch_coin WHERE id=1")
     return {"removed": True}
+
+
+class CurveDraft(BaseModel):
+    chain: str = Field(pattern=r"^(ethereum|bsc)$")
+    contract: str = Field(pattern=r"^0x[0-9a-fA-F]{40}$")
+    start_price: str = Field(pattern=r"^[0-9]{1,12}(?:\.[0-9]{1,18})?$")
+    end_price: str = Field(pattern=r"^[0-9]{1,12}(?:\.[0-9]{1,18})?$")
+    allocation: int = Field(ge=1, le=10**12)
+    seed_reserve: str = Field(pattern=r"^[0-9]{1,12}(?:\.[0-9]{1,18})?$")
+    lock_days: int = Field(ge=1, le=3650)
+
+
+def curve_summary(draft: CurveDraft):
+    from fractions import Fraction
+
+    start, end, seed = (Fraction(value) for value in
+                        (draft.start_price, draft.end_price, draft.seed_reserve))
+    if start <= 0 or end <= start:
+        raise HTTPException(422, "The final price must exceed a positive starting price.")
+    # The area under a linear marginal-price curve is its gross buy-side proceeds.
+    proceeds = (start + end) * draft.allocation / 2
+
+    def quote(value):
+        # Decimal inputs have at most 18 places. A division by two adds at most one.
+        units = value * 10**19
+        whole, tail = divmod(int(units), 10**19)
+        return (f"{whole}.{tail:019d}").rstrip("0").rstrip(".")
+
+    return {**draft.model_dump(), "estimated_proceeds": quote(proceeds),
+            "estimated_total_reserve": quote(seed + proceeds),
+            "reserve_asset": "ETH" if draft.chain == "ethereum" else "BNB"}
+
+
+@app.get("/api/linked/launch-coin/curve")
+def read_curve_draft(admin=Depends(linked_admin), db=Depends(database)):
+    row = db.execute(
+        "SELECT d.configuration FROM launch_curve_drafts d JOIN launch_coin c "
+        "ON d.chain=c.chain AND d.contract=c.contract WHERE c.id=1"
+    ).fetchone()
+    return {"draft": curve_summary(CurveDraft.model_validate_json(row[0])) if row else None}
+
+
+@app.put("/api/linked/launch-coin/curve")
+def save_curve_draft(body: CurveDraft, admin=Depends(linked_admin), db=Depends(database)):
+    summary = curve_summary(body)
+    contract = body.contract.lower()
+    with db:
+        saved = db.execute(
+            "INSERT INTO launch_curve_drafts(chain,contract,configuration,updated_by) "
+            "SELECT chain,contract,?,? FROM launch_coin WHERE id=1 AND chain=? AND contract=? "
+            "ON CONFLICT(chain,contract) DO UPDATE SET configuration=excluded.configuration, "
+            "updated_by=excluded.updated_by, updated_at=CURRENT_TIMESTAMP",
+            (body.model_dump_json(), admin, body.chain, contract),
+        )
+        if saved.rowcount != 1:
+            raise HTTPException(409, "The featured token changed. Reopen the card and try again.")
+    return {"draft": summary}
 
 
 class InboxReview(BaseModel):
