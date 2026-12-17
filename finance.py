@@ -156,6 +156,35 @@ def notice(db, user, body):
     db.execute("INSERT INTO notices(user_id,body) VALUES (?,?)", (user, body))
 
 
+def adjust_balance(db, admin, user, network, value, reason, operation, expected):
+    """Record a manual correction once, against the balance reviewed by the admin."""
+    if not value or not reason.strip():
+        raise FinanceError("Enter a nonzero amount and a reason.")
+    details = json.dumps({"admin": admin, "reason": reason, "previous": expected})
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM users WHERE id=?", (user,)).fetchone():
+            raise FinanceError("Account not found.")
+        existing = db.execute(
+            "SELECT amount,details FROM ledger WHERE user_id=? AND network=? "
+            "AND kind='balance adjustment' AND reference=?", (user, network, operation)
+        ).fetchone()
+        if existing:
+            if tuple(existing) != (str(value), details):
+                raise FinanceError("This adjustment reference was already used.")
+            return expected + value
+        current = balance(db, user, network)
+        if current != expected:
+            raise FinanceError("The available balance changed. Select the account again to review it.")
+        if value < 0 and current + value < 0:
+            raise FinanceError("This deduction exceeds the available balance.")
+        entry(db, user, network, value, "balance adjustment", operation, details)
+        sign = "+" if value > 0 else ""
+        notice(db, user, f"Balance adjustment · {sign}{display(network, value)}\n"
+                         f"Reason · {escape(reason)}\nAvailable · {display(network, current + value)}")
+        return current + value
+
+
 def get_request(db, request_id):
     row = db.execute(
         "SELECT user_id,kind,network,address,amount,txid,state FROM requests WHERE id = ?",

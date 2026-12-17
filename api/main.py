@@ -495,6 +495,44 @@ def inbox_users(q: str = Query("",max_length=100),admin=Depends(linked_admin),db
         "ORDER BY u.id DESC LIMIT 15",(admin,query))]
 
 
+class BalanceAdjustment(BaseModel):
+    network: str = Field(pattern=r"^(BTC|ETH|BSC)$")
+    direction: str = Field(pattern=r"^(add|subtract)$")
+    amount: str = Field(min_length=1, max_length=32)
+    reason: str = Field(min_length=3, max_length=200)
+    operation: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    expected: str = Field(pattern=r"^-?[0-9]{1,60}$")
+
+
+@app.get("/api/linked/inbox/users/{user_id}/balances")
+def admin_balances(user_id: int, admin=Depends(linked_admin), db=Depends(ledger_database)):
+    if not db.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone():
+        raise HTTPException(404, "Account not found.")
+    result = {}
+    for network in finance.ASSETS:
+        available = finance.balance(db, user_id, network)
+        result[network] = {"amount": native(network, available), "units": str(available)}
+    return result
+
+
+@app.post("/api/linked/inbox/users/{user_id}/balances")
+def admin_adjust_balance(user_id: int, body: BalanceAdjustment, admin=Depends(linked_admin)):
+    db = connect_ledger(write=True)
+    try:
+        value = finance.amount_units(body.network, body.amount)
+        if body.direction == "subtract":
+            value = -value
+        if len(body.reason.strip()) < 3:
+            raise HTTPException(422, "Enter a reason for the adjustment.")
+        available = finance.adjust_balance(db, admin, user_id, body.network, value,
+                                           body.reason.strip(), body.operation, int(body.expected))
+        return {"amount": native(body.network, available), "units": str(available)}
+    except finance.FinanceError as error:
+        raise HTTPException(409, str(error)) from error
+    finally:
+        db.close()
+
+
 @app.post("/api/linked/inbox/messages")
 def start_admin_conversation(body: AdminMessage,admin=Depends(linked_admin)):
     message=body.message.strip()
