@@ -458,7 +458,6 @@ class CurveDraft(BaseModel):
     end_price: str = Field(pattern=r"^[0-9]{1,12}(?:\.[0-9]{1,18})?$")
     allocation: int = Field(ge=1, le=10**12)
     seed_reserve: str = Field(pattern=r"^[0-9]{1,12}(?:\.[0-9]{1,18})?$")
-    lock_days: int = Field(ge=1, le=3650)
 
 
 def curve_summary(draft: CurveDraft):
@@ -477,7 +476,7 @@ def curve_summary(draft: CurveDraft):
         whole, tail = divmod(int(units), 10**19)
         return (f"{whole}.{tail:019d}").rstrip("0").rstrip(".")
 
-    return {**draft.model_dump(), "estimated_proceeds": quote(proceeds),
+    return {**draft.model_dump(), "dex_liquidity": "unlocked", "estimated_proceeds": quote(proceeds),
             "estimated_total_reserve": quote(seed + proceeds),
             "reserve_asset": "ETH" if draft.chain == "ethereum" else "BNB"}
 
