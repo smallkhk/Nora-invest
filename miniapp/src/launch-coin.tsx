@@ -1,15 +1,44 @@
 import {useEffect, useState} from 'react';
 
 type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
+type Candle = [number, number, number, number, number];
 type Coin = {
   status: 'unconfigured' | 'awaiting_pool' | 'unavailable' | 'live';
-  chain?: 'ethereum' | 'bsc'; contract?: string; symbol?: string; price?: string;
+  chain?: 'ethereum' | 'bsc'; contract?: string; name?: string; symbol?: string; candles?: Candle[]; price?: string;
   change?: number; volume?: number; liquidity?: number; updated?: number; chart?: string;
 };
 
 const endpoint = '/api/linked/launch-coin';
 const usd = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
 const money = (value?: number) => value == null ? '—' : usd.format(value);
+
+function CandleChart({candles, symbol}: {candles: Candle[]; symbol: string}) {
+  const low = Math.min(...candles.map(candle => candle[3]));
+  const high = Math.max(...candles.map(candle => candle[2]));
+  const range = high - low || Math.max(high * 0.01, 1e-12);
+  const y = (price: number) => 18 + (high - price) / range * 153;
+  const step = 276 / candles.length;
+  const label = new Intl.NumberFormat('en-US', {maximumSignificantDigits: 5});
+  return <svg viewBox="0 0 352 205" width="100%" role="img" aria-label={`${symbol} 15-minute USD candlestick chart`}>
+    {[0, 0.5, 1].map(level => {
+      const price = high - range * level;
+      return <g key={level}>
+        <path d={`M 8 ${y(price)} H 286`} stroke="currentColor" opacity=".18"/>
+        <text x="294" y={y(price) + 4} fill="currentColor" fontSize="9">{label.format(price)}</text>
+      </g>;
+    })}
+    {candles.map(([time, open, max, min, close], index) => {
+      const x = 8 + step * (index + 0.5);
+      const width = Math.min(step * 0.64, 10);
+      const color = close >= open ? '#34d399' : '#fb7185';
+      return <g key={time} fill={color} stroke={color}>
+        <line x1={x} x2={x} y1={y(max)} y2={y(min)}/>
+        <rect x={x - width / 2} y={Math.min(y(open), y(close))} width={width}
+          height={Math.max(Math.abs(y(open) - y(close)), 1)} rx="1"/>
+      </g>;
+    })}
+  </svg>;
+}
 
 export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
   const [coin, setCoin] = useState<Coin>();
@@ -51,7 +80,7 @@ export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
 
   if (!admin && (!coin || coin.status === 'unconfigured')) return null;
   return <section className="card">
-    <div className="section-head"><h2>📈 Launch coin</h2>{admin && <button onClick={() => {
+    <div className="section-head"><h2>{coin?.name || coin?.symbol || 'Featured token'}</h2>{admin && <button onClick={() => {
       setChain(coin?.chain ?? 'ethereum'); setContract(coin?.contract ?? ''); setEditing(!editing);
     }}>{editing ? 'Cancel' : 'Configure'}</button>}</div>
     {editing && <form onSubmit={event => {event.preventDefault(); void changeConfig('PUT');}}>
@@ -69,12 +98,10 @@ export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
       <dl><dt>24h change</dt><dd>{coin.change == null ? '—' : `${coin.change}%`}</dd>
       <dt>24h volume</dt><dd>{money(coin.volume)}</dd>
       <dt>Pool liquidity</dt><dd>{money(coin.liquidity)}</dd></dl>
-       {coin.chart && <>
-        <iframe key={coin.chart} title={`${coin.symbol || 'Launch coin'} live price chart`}
-          src={coin.chart + '?embed=1&theme=dark&info=0&trades=0'}
-          loading="lazy" referrerPolicy="no-referrer" width="100%" height={300} style={{border: 0}}/>
-        <a href={coin.chart} target="_blank" rel="noreferrer">Open full chart ↗</a>
-      </>}
+       {coin.candles?.length ? <>
+        <CandleChart candles={coin.candles} symbol={coin.symbol || 'Token'}/>
+        <p className="muted">15-minute candles · USD · GeckoTerminal</p>
+      </> : <p className="muted">Candlestick data is unavailable for this token.</p>}
       {coin.updated && <p className="muted">DEX Screener · Checked {new Date(coin.updated * 1000).toLocaleTimeString()}</p>}
     </>}
     {coin?.status === 'awaiting_pool' && <p className="muted">Waiting for an indexed trading pool.</p>}
