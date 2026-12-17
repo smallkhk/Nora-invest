@@ -23,7 +23,7 @@ def _snapshot(chain, contract, window):
     pool = max(pairs, key=lambda pair: (pair.get("liquidity") or {}).get("usd") or 0)
     pair_address = pool.get("pairAddress", "")
     chart = (f"https://dexscreener.com/{chain}/{pair_address}"
-             if re.fullmatch(r"0x[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?", pair_address) else None)
+             if re.fullmatch(r"0x[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24}|(?:-0x[0-9a-fA-F]{40}){1,4})?", pair_address) else None)
     return {
         "status": "live",
         "chart": chart,
