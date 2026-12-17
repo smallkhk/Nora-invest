@@ -1,6 +1,6 @@
 import React, {useEffect, useLayoutEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ArrowDownLeft, ArrowUpRight, Bell, Bitcoin, ChartPie, ChevronRight, CircleHelp, Eye, EyeOff, House, RefreshCw, ShieldCheck, UserRound, Wallet} from 'lucide-react';
+import {ArrowDownLeft, ArrowUpRight, Bell, ChartPie, ChevronRight, CircleHelp, Eye, EyeOff, House, RefreshCw, ShieldCheck, UserRound, Wallet} from 'lucide-react';
 import {DEFAULT_THEME, FloatingBackground, FloatingObjects, getTheme, ThemeGallery} from './appearance';
 import './style.css';
 import {LinkedInbox} from './inbox';
@@ -127,7 +127,12 @@ function App(){
  },[chosenTheme]);
  useEffect(()=>{document.title=brand;},[brand]);
  const estimate=portfolio?.assets.reduce((n,a)=>n+Number(a.estimated_usd),0)||0;
- function icon(network:string){return <span className={'coin '+network}>{network==='BTC'?<Bitcoin size={19}/>:network==='ETH'?'◆':'◈'}</span>;}
+ function icon(network:string){
+   const logo = network === 'BTC' ? 'bitcoin' : network === 'ETH' ? 'ethereum' : undefined;
+   return <span className={'coin '+network}>{logo
+     ? <img src={`/coins/${logo}.png`} alt="" width={24} height={24}/>
+     : '◈'}</span>;
+ }
  function transactionList(){return <div className="stack">{requests.length?requests.map(r=><button className="item" key={r.id} onClick={()=>void run(async()=>setDetail(await api<RequestRow>('/api/requests/'+r.id)))}><span className="event-icon">{r.kind==='deposit'?<ArrowDownLeft size={18}/>:<ArrowUpRight size={18}/>}</span><span><b>{r.kind==='deposit'?'Deposit':'Withdrawal'} #{r.id}</b><small>{r.network} · {!profile?.demo&&r.state==="paid"?"Paid":status[r.state]||r.state}</small></span><ChevronRight size={18}/></button>):<p className="muted">Your requests will appear here.</p>}</div>;}
  function charts(){
    const points=chart?.points||[];
