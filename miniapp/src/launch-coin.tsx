@@ -38,8 +38,9 @@ function CandleChart({candles, symbol, quote = 'USD'}: {candles: Candle[]; symbo
       const color = close >= open ? '#34d399' : '#fb7185';
       return <g key={time} fill={color} stroke={color}>
         <line x1={x} x2={x} y1={y(max)} y2={y(min)}/>
-        <rect x={x - width / 2} y={Math.min(y(open), y(close))} width={width}
-          height={Math.max(Math.abs(y(open) - y(close)), 1)} rx="1"/>
+        {min === max ? <circle cx={x} cy={y(close)} r={4}/> :
+          <rect x={x - width / 2} y={Math.min(y(open), y(close))} width={width}
+            height={Math.max(Math.abs(y(open) - y(close)), 1)} rx="1"/>}
       </g>;
     })}
   </svg>;
@@ -147,7 +148,7 @@ export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
       {coin.curve_reserve != null && <dl><dt>Curve reserve</dt><dd>{coin.curve_reserve} {coin.quote_asset}</dd></dl>}
       {coin.candles?.length ? <>
         <CandleChart candles={coin.candles} symbol={coin.symbol || 'Token'} quote={coin.quote_asset}/>
-        <p className="muted">Flap.sh · 15-minute trade candles · Last trade bucket {new Date(coin.candles[coin.candles.length - 1][0] * 1000).toLocaleString()}</p>
+        <p className="muted">Flap.sh · {coin.candles.length === 1 ? '1 verified interval' : '15-minute trade candles'} · Last interval {new Date(coin.candles[coin.candles.length - 1][0] * 1000).toLocaleString()}</p>
       </> : <p className="muted">No recent Flap.sh trades found for the chart.</p>}
       <p className="muted">Flap.sh bonding curve · On-chain quote</p>
     </>}

@@ -112,10 +112,13 @@ FLAP_TRADES = {
     "0x03a4693e592f5e75dc7c136acb39b146d2b4966c0e509c34f362dee02b3b861a",
 }
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
-# User-provided Nusd trade. Keeps that verified candle available after it ages out of the RPC window.
-NUSD_TRADE = {
-    "0x7e2014892a479725ef8d177c785c4eb052018888":
-        "0x7a41be1bc452cd7bce122579f255a8b5696b6a7c8e9c8328f046bdd5c89b4e51",
+# Verified TokenBought receipt:
+# https://bscscan.com/tx/0x7a41be1bc452cd7bce122579f255a8b5696b6a7c8e9c8328f046bdd5c89b4e51
+# The event reports timestamp 1797618554 and postPrice 5546657011 (18 decimals).
+VERIFIED_FLAP_CANDLES = {
+    "0x7e2014892a479725ef8d177c785c4eb052018888": (
+        (1797617700, 5.546657011e-9, 5.546657011e-9, 5.546657011e-9, 5.546657011e-9),
+    ),
 }
 
 
@@ -136,8 +139,6 @@ def _flap_candles(client, token):
         logs = sorted(sent.result() + received.result(),
                       key=lambda event: (int(event["blockNumber"], 16), int(event["logIndex"], 16)))
         hashes = list(dict.fromkeys(event["transactionHash"] for event in logs))[-40:]
-        if token in NUSD_TRADE and NUSD_TRADE[token] not in hashes:
-            hashes.insert(0, NUSD_TRADE[token])
         receipts = list(workers.map(lambda tx: _bsc_rpc(client, "eth_getTransactionReceipt", [tx]), hashes))
 
     ticks = []
@@ -194,8 +195,11 @@ def _flap_snapshot(contract, window):
             candles = _flap_candles(client, contract)
         except (httpx.HTTPError, ValueError, TypeError, KeyError):
             candles = []
+        history = {candle[0]: candle for candle in VERIFIED_FLAP_CANDLES.get(contract, ())}
+        history.update((candle[0], candle) for candle in candles)
         return {
-            "status": "live", "source": "flap", "candles": candles, "name": label("0x06fdde03"),
+            "status": "live", "source": "flap",
+            "candles": [history[bucket] for bucket in sorted(history)[-32:]], "name": label("0x06fdde03"),
             "symbol": label("0x95d89b41"), "quote_asset": quote or "quote token",
             "price": format(Decimal(price).scaleb(-18), "f"),
             "curve_reserve": (format(Decimal(reserve).scaleb(-decimals), "f")
