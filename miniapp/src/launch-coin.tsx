@@ -7,6 +7,7 @@ type Candle = [number, number, number, number, number];
 type Coin = {
   status: 'unconfigured' | 'awaiting_pool' | 'unavailable' | 'live';
   chain?: 'ethereum' | 'bsc'; contract?: string; logo_revision?: string | null; name?: string; symbol?: string; candles?: Candle[]; price?: string;
+  source?: string; quote_asset?: string; curve_reserve?: string;
   change?: number; volume?: number; liquidity?: number; updated?: number; chart?: string;
 };
 
@@ -132,14 +133,19 @@ export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
       {coin?.logo_revision && <label>Public logo URL<input readOnly value={window.location.origin + logoPath}
         onFocus={event => event.target.select()}/></label>}
     </div>}
-    {admin && <LaunchWallet api={api}/>}
+    {admin && <LaunchWallet api={api} onPublished={() => {void api<Coin>(endpoint).then(setCoin).catch(() => {});}}/>}
     {admin && coin?.chain && coin.contract && <>
       <button aria-expanded={planning} onClick={() => setPlanning(!planning)}>
         {planning ? 'Hide curve setup' : 'Bonding curve setup'}
       </button>
       {planning && <CurveDraft key={coin.chain + coin.contract} api={api} chain={coin.chain} contract={coin.contract}/>}
     </>}
-    {coin?.status === 'live' && <>
+    {coin?.status === 'live' && coin.source === 'flap' && <>
+      <h3>{coin.symbol} · {coin.price} {coin.quote_asset}</h3>
+      {coin.curve_reserve != null && <dl><dt>Curve reserve</dt><dd>{coin.curve_reserve} {coin.quote_asset}</dd></dl>}
+      <p className="muted">Flap.sh bonding curve · On-chain quote</p>
+    </>}
+    {coin?.status === 'live' && coin.source !== 'flap' && <>
       <h3>{coin.symbol} · ${coin.price}</h3>
       <dl><dt>24h change</dt><dd>{coin.change == null ? '—' : `${coin.change}%`}</dd>
       <dt>24h volume</dt><dd>{money(coin.volume)}</dd>

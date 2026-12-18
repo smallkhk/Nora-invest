@@ -1,5 +1,7 @@
 """Market snapshots from the highest-liquidity indexed pool for the launch token."""
+from decimal import Decimal
 from functools import lru_cache
+import os
 import math
 import re
 import time
@@ -65,8 +67,80 @@ def _snapshot(chain, contract, window):
     }
 
 
+# Flap's documented BSC Portal, IPortal.getTokenV3(address).
+FLAP_PORTAL = "0xe2ce6ab80874fa9fa2aae65d277dd6b8e65c9de0"
+FLAP_QUOTE_ASSETS = {
+    "0" * 40: ("BNB", 18),
+    "bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c": ("WBNB", 18),
+    "55d398326f99059ff775485246999027b3197955": ("USDT", 18),
+    "8ac76a51cc950d9822d68b83fe1ad97b32cd580d": ("USDC", 18),
+}
+
+
+def _flap_call(client, address, data):
+    response = client.post(os.getenv("BSC_RPC_URL", "https://bsc-rpc.publicnode.com"), json={
+        "jsonrpc": "2.0", "id": 1, "method": "eth_call",
+        "params": [{"to": address, "data": data}, "latest"],
+    })
+    response.raise_for_status()
+    result = response.json().get("result", "")
+    if not re.fullmatch(r"0x(?:[0-9a-fA-F]{2})*", result):
+        raise ValueError("Invalid BSC RPC result")
+    return bytes.fromhex(result[2:])
+
+
+def _token_text(client, contract, selector):
+    raw = _flap_call(client, contract, selector)
+    if len(raw) == 32:
+        return raw.rstrip(b"\0").decode()[:80]
+    if len(raw) >= 64 and int.from_bytes(raw[:32]) == 32:
+        size = int.from_bytes(raw[32:64])
+        if 0 < size <= len(raw) - 64:
+            return raw[64:64 + min(size, 256)].decode(errors="replace")[:80]
+    return None
+
+
+@lru_cache(maxsize=32)
+def _flap_snapshot(contract, window):
+    if not re.fullmatch(r"0x[0-9a-f]{40}", contract):
+        return None
+    with httpx.Client(timeout=4) as client:
+        raw = _flap_call(client, FLAP_PORTAL, "0x0a7bb193" + contract[2:].zfill(64))
+        if len(raw) != 9 * 32:
+            raise ValueError("Unexpected Flap token state")
+        status, reserve, _, price, *_ = (int.from_bytes(raw[i:i + 32]) for i in range(0, len(raw), 32))
+        if status != 1 or price <= 0:
+            return None
+        quote_address = raw[7 * 32 + 12:8 * 32].hex()
+        quote, decimals = FLAP_QUOTE_ASSETS.get(quote_address, (None, None))
+        if not quote:
+            quote = _token_text(client, "0x" + quote_address, "0x95d89b41")
+            raw_decimals = _flap_call(client, "0x" + quote_address, "0x313ce567")
+            decimals = int.from_bytes(raw_decimals) if len(raw_decimals) == 32 else None
+        def label(selector):
+            try:
+                return _token_text(client, contract, selector)
+            except (httpx.HTTPError, ValueError, TypeError):
+                return None
+        return {
+            "status": "live", "source": "flap", "name": label("0x06fdde03"),
+            "symbol": label("0x95d89b41"), "quote_asset": quote or "quote token",
+            "price": format(Decimal(price).scaleb(-18), "f"),
+            "curve_reserve": (format(Decimal(reserve).scaleb(-decimals), "f")
+                              if decimals is not None and 0 <= decimals <= 36 else None),
+            "updated": int(time.time()),
+        }
+
+
 def snapshot(chain, contract):
+    window = int(time.time()) // 30
     try:
-        return _snapshot(chain, contract, int(time.time()) // 30)
+        result = _snapshot(chain, contract, window)
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
-        return {"status": "unavailable"}
+        result = {"status": "unavailable"}
+    if chain == "bsc" and result["status"] != "live":
+        try:
+            return _flap_snapshot(contract, window) or result
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+            return {"status": "unavailable"}
+    return result

@@ -1,6 +1,8 @@
-import {useEffect, useRef, useState} from 'react';
+import {lazy, Suspense, useEffect, useRef, useState} from 'react';
 
-type Api = <T>(path: string) => Promise<T>;
+import type {Address, EIP1193Provider} from 'viem';
+const TestLaunch = lazy(() => import('./test-launch'));
+type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
 type Wallet = {
   request(args: {method: string; params?: unknown[]}): Promise<unknown>;
   on?(event: string, callback: () => void): void;
@@ -20,7 +22,8 @@ async function identity(wallet: Wallet) {
   return {address, onBsc: String(chain).toLowerCase() === chainId};
 }
 
-export function LaunchWallet({api}: {api: Api}) {
+export function LaunchWallet({api, onPublished}: {api: Api; onPublished: () => void}) {
+  const [showTest, setShowTest] = useState(false);
   const [connection, setConnection] = useState<Connection>();
   const [account, setAccount] = useState<Awaited<ReturnType<typeof identity>>>();
   const [error, setError] = useState('');
@@ -134,5 +137,12 @@ export function LaunchWallet({api}: {api: Api}) {
     </> : <button disabled={busy} onClick={() => void connect()}>
       {busy ? 'Connecting…' : 'Connect wallet'}
     </button>}
+    <button aria-expanded={showTest} onClick={() => setShowTest(!showTest)}>
+      {showTest ? 'Hide mainnet test launch' : 'Mainnet test launch'}
+    </button>
+    {showTest && <Suspense fallback={<p>Loading launch form…</p>}>
+      <TestLaunch api={api} provider={connection?.wallet as EIP1193Provider | undefined}
+        address={account?.address as Address | undefined} onBsc={account?.onBsc === true} onPublished={onPublished}/>
+    </Suspense>}
   </div>;
 }
