@@ -290,26 +290,44 @@ def run(token, admin_id, db):
 
     pending_check = None
     next_check = 0
+    notices_after = 0
     while True:
         if db_path and time.monotonic() >= next_check and (pending_check is None or pending_check.done()):
             if pending_check and pending_check.exception():
                 print("Deposit watcher will retry after an internal error.", flush=True)
             pending_check = checks.submit(check_chain)
             next_check = time.monotonic() + 5
-        for notice_id, user, body in db.execute(
-            "SELECT id,user_id,body FROM notices WHERE state='pending' ORDER BY id LIMIT 30",
-        ).fetchall():
+        pending_notices = []
+        if time.monotonic() >= notices_after:
+            pending_notices = db.execute(
+                "SELECT n.id,n.user_id,n.body,a.silent FROM notices n "
+                "LEFT JOIN announcement_notices d ON d.notice_id=n.id "
+                "LEFT JOIN announcements a ON a.id=d.announcement_id "
+                "WHERE n.state='pending' ORDER BY (a.id IS NOT NULL),n.id LIMIT 30"
+            ).fetchall()
+        for notice_id, user, body, silent in pending_notices:
+            options = {} if silent is None else {"disable_notification": bool(silent)}
             try:
-                telegram("sendMessage", chat_id=user, text=body)
+                telegram("sendMessage", chat_id=user, text=body, **options)
             except URLError as error:
-                if getattr(error, "code", None) in {400, 403}:
+                code = getattr(error, "code", None)
+                if code == 429:
+                    try:
+                        delay = int(json.load(error).get("parameters", {}).get("retry_after", 30))
+                    except (ValueError, TypeError):
+                        delay = 30
+                    notices_after = time.monotonic() + max(delay, 1)
+                    break
+                if code in {400, 403}:
                     with db:
                         db.execute("UPDATE notices SET state='undeliverable' WHERE id=?", (notice_id,))
                 continue
             with db:
                 db.execute("UPDATE notices SET state='sent' WHERE id=?", (notice_id,))
+            if silent is not None:
+                time.sleep(0.06)
         try:
-            updates = telegram("getUpdates", offset=offset, timeout=25, allowed_updates=["message", "callback_query"])
+            updates = telegram("getUpdates", offset=offset, timeout=1 if len(pending_notices) == 30 else 25, allowed_updates=["message", "callback_query"])
         except URLError as error:
             status = getattr(error, "code", type(error).__name__)
             print(f"Telegram polling failed ({status}). Retrying.", flush=True)

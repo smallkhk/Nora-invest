@@ -619,6 +619,42 @@ def inbox_users(q: str = Query("",max_length=100),admin=Depends(linked_admin),db
         "ORDER BY u.id DESC LIMIT 15",(admin,query))]
 
 
+class Announcement(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    silent: bool
+    operation: str = Field(pattern=r"^[a-f0-9-]{36}$")
+
+
+@app.get("/api/linked/inbox/announcements")
+def announcements(admin=Depends(linked_admin), db=Depends(ledger_database)):
+    rows = db.execute("""
+        SELECT a.id,a.body,a.silent,a.created,
+            COUNT(n.id) AS total,
+            COUNT(CASE WHEN n.state='sent' THEN 1 END) AS sent,
+            COUNT(CASE WHEN n.state='undeliverable' THEN 1 END) AS failed
+        FROM (SELECT * FROM announcements ORDER BY id DESC LIMIT 10) a
+        LEFT JOIN announcement_notices d ON d.announcement_id=a.id
+        LEFT JOIN notices n ON n.id=d.notice_id
+        GROUP BY a.id ORDER BY a.id DESC
+    """)
+    return {"audience": db.execute("SELECT COUNT(*) FROM users WHERE id > 0").fetchone()[0],
+            "history": [dict(row) for row in rows]}
+
+
+@app.post("/api/linked/inbox/announcements", status_code=202)
+def send_announcement(body: Announcement, admin=Depends(linked_admin)):
+    message = body.message.strip()
+    if not message:
+        raise HTTPException(422, "Enter an announcement.")
+    db = connect_ledger(write=True)
+    try:
+        return {"id": finance.queue_announcement(db, admin, message, body.silent, body.operation)}
+    except finance.FinanceError as error:
+        raise HTTPException(409, str(error)) from error
+    finally:
+        db.close()
+
+
 class BalanceAdjustment(BaseModel):
     network: str = Field(pattern=r"^(BTC|ETH|BSC)$")
     direction: str = Field(pattern=r"^(add|subtract)$")

@@ -1,3 +1,4 @@
+import {Announcements} from './announcements';
 import {useEffect, useState} from 'react';
 import {AdminBalances} from './admin-balances';
 
@@ -6,7 +7,7 @@ type Ticket = {id:number;summary:string;status:string;request_id:number|null};
 type Thread = {id:number;status:string;request_id:number|null;messages:{id:number;staff:boolean;body:string;created:string}[]};
 type MoneyRequest = {id:number;kind:string;network:string;amount:string|null;confirmed_amount:string|null;address:string;txid:string|null;telegram_name:string|null;user_id:number};
 type Overview = {requests:MoneyRequest[];identity:{id:number;full_name:string;user_id:number}[];support:Ticket[];counts:Record<string,number>};
-const categories = [['deposit','📥 Deposits'],['withdrawal','📤 Withdrawals'],['identity','🪪 Identity'],['support','💬 Support'],['balances','💰 Balances']];
+const categories = [['deposit','📥 Deposits'],['withdrawal','📤 Withdrawals'],['identity','🪪 Identity'],['support','💬 Support'],['balances','💰 Balances'],['announcements','📣 Announcements']];
 const explorers:Record<string,string>={BTC:'https://blockstream.info/tx/',ETH:'https://etherscan.io/tx/',BSC:'https://bscscan.com/tx/'};
 const send=(body:unknown)=>({method:'POST',body:JSON.stringify(body)});
 
@@ -72,7 +73,8 @@ export function LinkedInbox({api,admin,requestId,initialTicket}: {api:Api;admin:
   return <>
     <div className="section-head"><h1>{admin?'Admin inbox':'Live support'}</h1><button disabled={busy} onClick={()=>void run(refresh)}>Refresh</button></div>
     {error&&<p className="alert" role="alert">{error}</p>}{feedback&&<p className="notice" role="status">{feedback}</p>}
-    {admin&&<div className="inbox-tabs">{categories.map(([id,label])=><button key={id} aria-pressed={queue===id} onClick={()=>{setQueue(id);setComposing(false);setSelected(undefined);setThread(undefined);setMessage('');setAction('');}}>{label}{id!=='balances'&&<b>{overview?.counts[id]||0}</b>}</button>)}</div>}
+    {admin&&<div className="inbox-tabs">{categories.map(([id,label])=><button key={id} aria-pressed={queue===id} onClick={()=>{setQueue(id);setComposing(false);setSelected(undefined);setThread(undefined);setMessage('');setAction('');}}>{label}{id!=='balances'&&id!=='announcements'&&<b>{overview?.counts[id]||0}</b>}</button>)}</div>}
+    {admin&&queue==='announcements'&&<Announcements api={api}/>}
     {admin&&queue==='balances'&&<AdminBalances api={api}/>}
     {admin&&(queue==='deposit'||queue==='withdrawal')&&<section className="card">
       <h2>Pending {queue==='deposit'?'deposits':'withdrawals'}</h2>

@@ -46,6 +46,14 @@ def initialize(db):
             request_id INTEGER PRIMARY KEY, next_check INTEGER NOT NULL,
             confirmed_amount TEXT
         );
+        CREATE TABLE IF NOT EXISTS announcements (
+            id INTEGER PRIMARY KEY, operation TEXT NOT NULL UNIQUE, admin INTEGER NOT NULL,
+            body TEXT NOT NULL, silent INTEGER NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS announcement_notices (
+            notice_id INTEGER PRIMARY KEY, announcement_id INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS announcement_deliveries ON announcement_notices(announcement_id);
         CREATE TABLE IF NOT EXISTS notices (
             id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, body TEXT NOT NULL,
             state TEXT NOT NULL DEFAULT 'pending'
@@ -154,6 +162,26 @@ def entry(db, user, network, value, kind, reference, details):
 
 def notice(db, user, body):
     db.execute("INSERT INTO notices(user_id,body) VALUES (?,?)", (user, body))
+
+
+def queue_announcement(db, admin, message, silent, operation):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute("SELECT id,admin,body,silent FROM announcements WHERE operation=?",
+                              (operation,)).fetchone()
+        if existing:
+            if tuple(existing)[1:] != (admin, message, silent):
+                raise FinanceError("This announcement reference was already used.")
+            return existing[0]
+        announcement = db.execute(
+            "INSERT INTO announcements(operation,admin,body,silent) VALUES (?,?,?,?)",
+            (operation, admin, message, silent),
+        ).lastrowid
+        for user, in db.execute("SELECT id FROM users WHERE id > 0"):
+            notice_id = db.execute("INSERT INTO notices(user_id,body) VALUES (?,?)",
+                                   (user, message)).lastrowid
+            db.execute("INSERT INTO announcement_notices VALUES (?,?)", (notice_id, announcement))
+        return announcement
 
 
 def adjust_balance(db, admin, user, network, value, reason, operation, expected):
