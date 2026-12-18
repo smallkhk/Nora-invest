@@ -1,0 +1,138 @@
+import {useEffect, useRef, useState} from 'react';
+
+type Api = <T>(path: string) => Promise<T>;
+type Wallet = {
+  request(args: {method: string; params?: unknown[]}): Promise<unknown>;
+  on?(event: string, callback: () => void): void;
+  removeListener?(event: string, callback: () => void): void;
+  disconnect?(): Promise<void>;
+};
+type Connection = {wallet: Wallet; remote: boolean};
+const chainId = '0x38';
+
+async function identity(wallet: Wallet) {
+  const [accounts, chain] = await Promise.all([
+    wallet.request({method: 'eth_accounts'}),
+    wallet.request({method: 'eth_chainId'}),
+  ]);
+  const address = Array.isArray(accounts) ? accounts[0] : null;
+  if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address)) return;
+  return {address, onBsc: String(chain).toLowerCase() === chainId};
+}
+
+export function LaunchWallet({api}: {api: Api}) {
+  const [connection, setConnection] = useState<Connection>();
+  const [account, setAccount] = useState<Awaited<ReturnType<typeof identity>>>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const active = useRef(false);
+  const current = useRef<Connection | undefined>(undefined);
+
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      const connected = current.current;
+      if (connected?.remote) void connected.wallet.disconnect?.().catch(() => {});
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!connection) return;
+    let listening = true;
+    const {wallet} = connection;
+    const update = () => void identity(wallet).then(value => {
+      if (listening) setAccount(value);
+    }).catch(() => {if (listening) setAccount(undefined);});
+    const disconnected = () => {
+      current.current = undefined;
+      setConnection(undefined);
+      setAccount(undefined);
+    };
+    wallet.on?.('accountsChanged', update);
+    wallet.on?.('chainChanged', update);
+    wallet.on?.('disconnect', disconnected);
+    return () => {
+      listening = false;
+      wallet.removeListener?.('accountsChanged', update);
+      wallet.removeListener?.('chainChanged', update);
+      wallet.removeListener?.('disconnect', disconnected);
+    };
+  }, [connection]);
+
+  async function connect() {
+    setBusy(true);
+    setError('');
+    let next: Connection | undefined;
+    try {
+      const injected = (window as Window & {ethereum?: Wallet}).ethereum;
+      if (injected) {
+        next = {wallet: injected, remote: false};
+        await injected.request({method: 'eth_requestAccounts'});
+      } else {
+        const config = await api<{project_id: string}>('/api/linked/launch-wallet');
+        if (!config.project_id) throw new Error('WalletConnect needs a project ID on the server.');
+        const {EthereumProvider} = await import('@walletconnect/ethereum-provider');
+        const provider = await EthereumProvider.init({
+          projectId: config.project_id,
+          optionalChains: [56],
+          showQrModal: true,
+          metadata: {name: 'Nora Invest', description: 'Admin token launch',
+            url: window.location.origin, icons: []},
+        });
+        next = {wallet: provider, remote: true};
+        if (!provider.session) await provider.connect();
+      }
+      const value = await identity(next.wallet);
+      if (!value) throw new Error('The wallet did not share an account.');
+      if (active.current) {
+        current.current = next;
+        setConnection(next);
+        setAccount(value);
+        return;
+      }
+    } catch (failure) {
+      if (active.current) setError(failure instanceof Error ? failure.message : 'Could not connect wallet.');
+    } finally {
+      if (active.current) setBusy(false);
+    }
+    if (next?.remote) await next.wallet.disconnect?.().catch(() => {});
+  }
+
+  async function switchNetwork() {
+    if (!connection) return;
+    setBusy(true);
+    setError('');
+    try {
+      await connection.wallet.request({method: 'wallet_switchEthereumChain', params: [{chainId}]});
+      setAccount(await identity(connection.wallet));
+    } catch {
+      setError('Switch to BNB Smart Chain mainnet in your wallet, then return here.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disconnect() {
+    if (connection?.remote) await connection.wallet.disconnect?.().catch(() => {});
+    current.current = undefined;
+    setConnection(undefined);
+    setAccount(undefined);
+    setError('');
+  }
+
+  return <div className="receipt">
+    <h3>Launch wallet</h3>
+    {account && <>
+      <p style={{overflowWrap: 'anywhere'}}>{account.address}</p>
+      <p>{account.onBsc ? 'BNB Smart Chain mainnet' : 'Switch to BNB Smart Chain mainnet to launch.'}</p>
+    </>}
+    {error && <p role="alert">{error}</p>}
+    {connection ? <>
+      {!account?.onBsc && <button disabled={busy} onClick={() => void switchNetwork()}>Switch network</button>}
+      <button disabled={busy} onClick={() => void disconnect()}>Disconnect</button>
+    </> : <button disabled={busy} onClick={() => void connect()}>
+      {busy ? 'Connecting…' : 'Connect wallet'}
+    </button>}
+  </div>;
+}

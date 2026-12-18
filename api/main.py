@@ -428,6 +428,13 @@ def linked_admin(user=Depends(authorize)):
     return user
 
 
+@app.get("/api/linked/launch-wallet")
+def launch_wallet_config(admin=Depends(linked_admin)):
+    project_id = os.getenv("NORA_WALLETCONNECT_PROJECT_ID", "").strip()
+    return {"project_id": project_id if re.fullmatch(r"[a-fA-F0-9]{32}", project_id) else "",
+            "chain_id": 56}
+
+
 class LaunchCoin(BaseModel):
     chain: str = Field(pattern=r"^(ethereum|bsc)$")
     contract: str = Field(pattern=r"^0x[0-9a-fA-F]{40}$")

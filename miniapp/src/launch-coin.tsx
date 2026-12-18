@@ -1,3 +1,4 @@
+import {LaunchWallet} from './launch-wallet';
 import {useEffect, useState} from 'react';
 import {CurveDraft} from './curve-draft';
 
@@ -131,6 +132,7 @@ export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
       {coin?.logo_revision && <label>Public logo URL<input readOnly value={window.location.origin + logoPath}
         onFocus={event => event.target.select()}/></label>}
     </div>}
+    {admin && <LaunchWallet api={api}/>}
     {admin && coin?.chain && coin.contract && <>
       <button aria-expanded={planning} onClick={() => setPlanning(!planning)}>
         {planning ? 'Hide curve setup' : 'Bonding curve setup'}
