@@ -1,4 +1,5 @@
 """Market snapshots from the highest-liquidity indexed pool for the launch token."""
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from functools import lru_cache
 import os
@@ -77,14 +78,20 @@ FLAP_QUOTE_ASSETS = {
 }
 
 
-def _flap_call(client, address, data):
+def _bsc_rpc(client, method, params):
     response = client.post(os.getenv("BSC_RPC_URL", "https://bsc-rpc.publicnode.com"), json={
-        "jsonrpc": "2.0", "id": 1, "method": "eth_call",
-        "params": [{"to": address, "data": data}, "latest"],
+        "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
     })
     response.raise_for_status()
-    result = response.json().get("result", "")
-    if not re.fullmatch(r"0x(?:[0-9a-fA-F]{2})*", result):
+    data = response.json()
+    if "result" not in data:
+        raise ValueError("BSC RPC rejected the query")
+    return data["result"]
+
+
+def _flap_call(client, address, data):
+    result = _bsc_rpc(client, "eth_call", [{"to": address, "data": data}, "latest"])
+    if not isinstance(result, str) or not re.fullmatch(r"0x(?:[0-9a-fA-F]{2})*", result):
         raise ValueError("Invalid BSC RPC result")
     return bytes.fromhex(result[2:])
 
@@ -98,6 +105,67 @@ def _token_text(client, contract, selector):
         if 0 < size <= len(raw) - 64:
             return raw[64:64 + min(size, 256)].decode(errors="replace")[:80]
     return None
+
+
+FLAP_TRADES = {
+    "0xa800a2038683844fac66747f771bfdfae862eb28b16bcfa387afa9fbacce8ff7",
+    "0x03a4693e592f5e75dc7c136acb39b146d2b4966c0e509c34f362dee02b3b861a",
+}
+TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+# User-provided Nusd trade. Keeps that verified candle available after it ages out of the RPC window.
+NUSD_TRADE = {
+    "0x7e2014892a479725ef8d177c785c4eb052018888":
+        "0x7a41be1bc452cd7bce122579f255a8b5696b6a7c8e9c8328f046bdd5c89b4e51",
+}
+
+
+def _flap_candles(client, token):
+    head = int(_bsc_rpc(client, "eth_blockNumber", []), 16) - 15
+    params = {"address": token, "fromBlock": hex(max(0, head - 9500)), "toBlock": hex(head)}
+    portal = "0x" + FLAP_PORTAL[2:].zfill(64)
+
+    def transfers(topics):
+        try:
+            return _bsc_rpc(client, "eth_getLogs", [{**params, "topics": topics}])
+        except (httpx.HTTPError, ValueError):
+            return []
+
+    with ThreadPoolExecutor(max_workers=6) as workers:
+        sent = workers.submit(transfers, [TRANSFER, portal])
+        received = workers.submit(transfers, [TRANSFER, None, portal])
+        logs = sorted(sent.result() + received.result(),
+                      key=lambda event: (int(event["blockNumber"], 16), int(event["logIndex"], 16)))
+        hashes = list(dict.fromkeys(event["transactionHash"] for event in logs))[-40:]
+        if token in NUSD_TRADE and NUSD_TRADE[token] not in hashes:
+            hashes.insert(0, NUSD_TRADE[token])
+        receipts = list(workers.map(lambda tx: _bsc_rpc(client, "eth_getTransactionReceipt", [tx]), hashes))
+
+    ticks = []
+    for receipt in receipts:
+        if not receipt or receipt.get("status") != "0x1":
+            continue
+        for event in receipt["logs"]:
+            if event["address"].lower() != FLAP_PORTAL or not event["topics"]:
+                continue
+            if event["topics"][0].lower() not in FLAP_TRADES:
+                continue
+            data = event["data"][2:]
+            if len(data) != 7 * 64 or data[64:128] != token[2:].zfill(64):
+                continue
+            timestamp, price = int(data[:64], 16), int(data[-64:], 16)
+            if price and timestamp:
+                ticks.append((timestamp, int(receipt["blockNumber"], 16), int(event["logIndex"], 16),
+                              price / 10**18))
+
+    candles = {}
+    for timestamp, _, _, price in sorted(ticks):
+        bucket = timestamp - timestamp % 900
+        if bucket not in candles:
+            candles[bucket] = [bucket, price, price, price, price]
+        else:
+            _, opening, high, low, _ = candles[bucket]
+            candles[bucket] = [bucket, opening, max(high, price), min(low, price), price]
+    return list(candles.values())[-32:]
 
 
 @lru_cache(maxsize=32)
@@ -122,8 +190,12 @@ def _flap_snapshot(contract, window):
                 return _token_text(client, contract, selector)
             except (httpx.HTTPError, ValueError, TypeError):
                 return None
+        try:
+            candles = _flap_candles(client, contract)
+        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+            candles = []
         return {
-            "status": "live", "source": "flap", "name": label("0x06fdde03"),
+            "status": "live", "source": "flap", "candles": candles, "name": label("0x06fdde03"),
             "symbol": label("0x95d89b41"), "quote_asset": quote or "quote token",
             "price": format(Decimal(price).scaleb(-18), "f"),
             "curve_reserve": (format(Decimal(reserve).scaleb(-decimals), "f")

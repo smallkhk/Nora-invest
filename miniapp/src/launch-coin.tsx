@@ -15,16 +15,18 @@ const endpoint = '/api/linked/launch-coin';
 const usd = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
 const money = (value?: number) => value == null ? '—' : usd.format(value);
 
-function CandleChart({candles, symbol}: {candles: Candle[]; symbol: string}) {
+function CandleChart({candles, symbol, quote = 'USD'}: {candles: Candle[]; symbol: string; quote?: string}) {
   const low = Math.min(...candles.map(candle => candle[3]));
   const high = Math.max(...candles.map(candle => candle[2]));
-  const range = high - low || Math.max(high * 0.01, 1e-12);
-  const y = (price: number) => 18 + (high - price) / range * 153;
+  const padding = high === low ? Math.max(high * 0.01, Number.MIN_VALUE) : 0;
+  const ceiling = high + padding;
+  const range = ceiling - Math.max(0, low - padding);
+  const y = (price: number) => 18 + (ceiling - price) / range * 153;
   const step = 276 / candles.length;
-  const label = new Intl.NumberFormat('en-US', {maximumSignificantDigits: 5});
-  return <svg viewBox="0 0 352 205" width="100%" role="img" aria-label={`${symbol} 15-minute USD candlestick chart`}>
+  const label = new Intl.NumberFormat('en-US', {maximumSignificantDigits: 5, notation: high < 0.0001 ? 'scientific' : 'standard'});
+  return <svg viewBox="0 0 352 205" width="100%" role="img" aria-label={`${symbol} 15-minute ${quote} candlestick chart`}>
     {[0, 0.5, 1].map(level => {
-      const price = high - range * level;
+      const price = ceiling - range * level;
       return <g key={level}>
         <path d={`M 8 ${y(price)} H 286`} stroke="currentColor" opacity=".18"/>
         <text x="294" y={y(price) + 4} fill="currentColor" fontSize="9">{label.format(price)}</text>
@@ -143,6 +145,10 @@ export function LaunchCoin({api, admin}: {api: Api; admin: boolean}) {
     {coin?.status === 'live' && coin.source === 'flap' && <>
       <h3>{coin.symbol} · {coin.price} {coin.quote_asset}</h3>
       {coin.curve_reserve != null && <dl><dt>Curve reserve</dt><dd>{coin.curve_reserve} {coin.quote_asset}</dd></dl>}
+      {coin.candles?.length ? <>
+        <CandleChart candles={coin.candles} symbol={coin.symbol || 'Token'} quote={coin.quote_asset}/>
+        <p className="muted">Flap.sh · 15-minute trade candles · Last trade bucket {new Date(coin.candles[coin.candles.length - 1][0] * 1000).toLocaleString()}</p>
+      </> : <p className="muted">No recent Flap.sh trades found for the chart.</p>}
       <p className="muted">Flap.sh bonding curve · On-chain quote</p>
     </>}
     {coin?.status === 'live' && coin.source !== 'flap' && <>
