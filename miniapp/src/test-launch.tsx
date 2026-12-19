@@ -2,12 +2,12 @@ import {useEffect, useState} from 'react';
 import {createPublicClient, createWalletClient, custom, erc20Abi, formatEther, http,
   parseAbi, parseEther, zeroAddress, type Abi, type Address, type EIP1193Provider, type Hex} from 'viem';
 import {bsc} from 'viem/chains';
+import {BSC_CHAIN_ID, walletChainId} from './launch-network';
 import artifact from './test-token-artifact.json';
 
 type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
 const router = '0x10ED43C718714eb63d5aA57B78B54704E256024E';
 const usdt = '0x55d398326f99059fF775485246999027B3197955';
-const gasChain = 56;
 const totalSupply = '100000';
 const supplyLabel = Number(totalSupply).toLocaleString('en-US');
 const market = createPublicClient({chain: bsc, transport: http('https://bsc-rpc.publicnode.com')});
@@ -58,8 +58,8 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
   async function wallet() {
     if (!provider || !address || !onBsc) throw new Error('Connect your wallet on BNB Smart Chain mainnet.');
     const client = createWalletClient({chain: bsc, account: address, transport: custom(provider)});
-    const [chain, accounts] = await Promise.all([client.getChainId(), client.getAddresses()]);
-    if (chain !== gasChain || accounts[0]?.toLowerCase() !== address.toLowerCase()) {
+    const [chain, accounts] = await Promise.all([provider.request({method: 'eth_chainId'}), client.getAddresses()]);
+    if (walletChainId(chain) !== BSC_CHAIN_ID || accounts[0]?.toLowerCase() !== address.toLowerCase()) {
       throw new Error('The wallet account or network changed. Reconnect before confirming.');
     }
     return {client, owner: address};
@@ -170,12 +170,12 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
       <label>USDT for the pool<input inputMode="decimal" value={quote} onChange={event => setQuote(event.target.value)}/></label>
       {validAmounts && <p>Initial quote: {formatEther(parseEther(quote) * 10n ** 18n / parseEther(tokens))} USDT per token</p>}
     </fieldset>
-    {!deployHash && <button disabled={!!stage || !!review || !name.trim() || !/^[A-Za-z0-9]{2,10}$/.test(symbol)}
+    {!deployHash && !review && <button disabled={!!stage || !name.trim() || !/^[A-Za-z0-9]{2,10}$/.test(symbol)}
       onClick={() => setReview('deploy')}>Review deploy</button>}
     {deployHash && <p><a href={explorer + 'tx/' + deployHash} target="_blank" rel="noreferrer">Deployment transaction ↗</a></p>}
     {deployHash && !token && !stage && <button onClick={() => void run(() => readDeployment(deployHash))}>Check deployment</button>}
     {token && <p><a href={explorer + 'token/' + token} target="_blank" rel="noreferrer">Token contract ↗</a></p>}
-    {token && !liquidityHash && <button disabled={!!stage || !!review || !validAmounts}
+    {token && !liquidityHash && !review && <button disabled={!!stage || !validAmounts}
       onClick={() => setReview('liquidity')}>Review adding liquidity</button>}
     {liquidityHash && <p><a href={explorer + 'tx/' + liquidityHash} target="_blank" rel="noreferrer">Liquidity transaction ↗</a></p>}
     {review && <div>

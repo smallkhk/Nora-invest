@@ -1,6 +1,7 @@
 import {lazy, Suspense, useEffect, useRef, useState} from 'react';
 
 import type {Address, EIP1193Provider} from 'viem';
+import {BSC_CHAIN_HEX, BSC_CHAIN_ID, walletChainId} from './launch-network';
 const TestLaunch = lazy(() => import('./test-launch'));
 type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
 type Wallet = {
@@ -10,7 +11,6 @@ type Wallet = {
   disconnect?(): Promise<void>;
 };
 type Connection = {wallet: Wallet; remote: boolean};
-const chainId = '0x38';
 
 async function identity(wallet: Wallet) {
   const [accounts, chain] = await Promise.all([
@@ -19,7 +19,8 @@ async function identity(wallet: Wallet) {
   ]);
   const address = Array.isArray(accounts) ? accounts[0] : null;
   if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address)) return;
-  return {address, onBsc: String(chain).toLowerCase() === chainId};
+  const network = walletChainId(chain);
+  return {address, network, onBsc: network === BSC_CHAIN_ID};
 }
 
 export function LaunchWallet({api, onPublished}: {api: Api; onPublished: () => void}) {
@@ -44,10 +45,19 @@ export function LaunchWallet({api, onPublished}: {api: Api; onPublished: () => v
     if (!connection) return;
     let listening = true;
     const {wallet} = connection;
-    const update = () => void identity(wallet).then(value => {
-      if (listening) setAccount(value);
-    }).catch(() => {if (listening) setAccount(undefined);});
+    let revision = 0;
+    const update = async () => {
+      const request = ++revision;
+      try {
+        const value = await identity(wallet);
+        if (listening && request === revision) setAccount(value);
+      } catch {
+        if (listening && request === revision) setAccount(undefined);
+      }
+    };
+    const resume = () => {if (!document.hidden) void update();};
     const disconnected = () => {
+      ++revision;
       current.current = undefined;
       setConnection(undefined);
       setAccount(undefined);
@@ -55,8 +65,12 @@ export function LaunchWallet({api, onPublished}: {api: Api; onPublished: () => v
     wallet.on?.('accountsChanged', update);
     wallet.on?.('chainChanged', update);
     wallet.on?.('disconnect', disconnected);
+    window.addEventListener('focus', resume);
+    document.addEventListener('visibilitychange', resume);
     return () => {
       listening = false;
+      window.removeEventListener('focus', resume);
+      document.removeEventListener('visibilitychange', resume);
       wallet.removeListener?.('accountsChanged', update);
       wallet.removeListener?.('chainChanged', update);
       wallet.removeListener?.('disconnect', disconnected);
@@ -78,7 +92,7 @@ export function LaunchWallet({api, onPublished}: {api: Api; onPublished: () => v
         const {EthereumProvider} = await import('@walletconnect/ethereum-provider');
         const provider = await EthereumProvider.init({
           projectId: config.project_id,
-          optionalChains: [56],
+          chains: [BSC_CHAIN_ID],
           showQrModal: true,
           metadata: {name: 'Nora Invest', description: 'Admin token launch',
             url: window.location.origin, icons: []},
@@ -107,7 +121,7 @@ export function LaunchWallet({api, onPublished}: {api: Api; onPublished: () => v
     setBusy(true);
     setError('');
     try {
-      await connection.wallet.request({method: 'wallet_switchEthereumChain', params: [{chainId}]});
+      await connection.wallet.request({method: 'wallet_switchEthereumChain', params: [{chainId: BSC_CHAIN_HEX}]});
       setAccount(await identity(connection.wallet));
     } catch {
       setError('Switch to BNB Smart Chain mainnet in your wallet, then return here.');
@@ -128,11 +142,17 @@ export function LaunchWallet({api, onPublished}: {api: Api; onPublished: () => v
     <h3>Launch wallet</h3>
     {account && <>
       <p style={{overflowWrap: 'anywhere'}}>{account.address}</p>
-      <p>{account.onBsc ? 'BNB Smart Chain mainnet' : 'Switch to BNB Smart Chain mainnet to launch.'}</p>
+      <p>{account.onBsc ? 'BNB Smart Chain mainnet (56)' : `Wallet reports chain ${account.network ?? 'unknown'}. Launch requires BNB Smart Chain mainnet (56).`}</p>
     </>}
     {error && <p role="alert">{error}</p>}
     {connection ? <>
       {!account?.onBsc && <button disabled={busy} onClick={() => void switchNetwork()}>Switch network</button>}
+      <button disabled={busy} onClick={async () => {
+        setBusy(true); setError('');
+        try {setAccount(await identity(connection.wallet));}
+        catch {setError('Could not read the wallet network. Reconnect and try again.');}
+        finally {setBusy(false);}
+      }}>Check network</button>
       <button disabled={busy} onClick={() => void disconnect()}>Disconnect</button>
     </> : <button disabled={busy} onClick={() => void connect()}>
       {busy ? 'Connecting…' : 'Connect wallet'}
