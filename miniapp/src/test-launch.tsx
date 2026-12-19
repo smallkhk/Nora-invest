@@ -36,6 +36,8 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
   const [deployHash, setDeployHash] = useState<Hex>();
   const [recovery, setRecovery] = useState('');
   const [liquidityHash, setLiquidityHash] = useState<Hex>();
+  const [allowances, setAllowances] = useState<{token: bigint; usdt: bigint}>();
+  const [approvalHash, setApprovalHash] = useState<Hex>();
   const [review, setReview] = useState<'deploy' | 'liquidity'>();
   const [published, setPublished] = useState(false);
   const receiptKey = factory && address
@@ -76,6 +78,31 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
     try {localStorage.setItem(receiptKey, hash);}
     catch { /* Continue with the current session. */ }
   }
+
+  useEffect(() => {
+    if (review !== 'liquidity' || !token || !address) return;
+    let active = true;
+    let checking = false;
+    async function refresh() {
+      if (!token || !address || document.hidden || checking) return;
+      checking = true;
+      try {
+        const current = await readAllowances(token, address);
+        if (active) setAllowances(current);
+      } catch {
+        // Keep the last known amounts; the action checks again before sending.
+      } finally {checking = false;}
+    }
+    setAllowances(undefined);
+    void refresh();
+    const timer = window.setInterval(refresh, 5000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [review, token, address]);
 
   async function run(task: () => Promise<void>) {
     setError('');
@@ -158,14 +185,29 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
     }
   }
 
-  async function approve(asset: Address, amount: bigint) {
+  async function readAllowances(asset: Address, owner: Address) {
+    const [tokenAllowance, quoteAllowance] = await Promise.all(([asset, usdt] as Address[]).map(assetAddress =>
+      market.readContract({address: assetAddress, abi: erc20Abi, functionName: 'allowance', args: [owner, router]})));
+    return {token: tokenAllowance, usdt: quoteAllowance};
+  }
+
+  async function approve(side: 'token' | 'usdt') {
+    if (!token || !validAmounts) return;
     const {owner} = await wallet();
-    const allowance = await market.readContract({address: asset, abi: erc20Abi, functionName: 'allowance', args: [owner, router]});
-    if (allowance >= amount) return;
+    const current = await readAllowances(token, owner);
+    setAllowances(current);
+    const amount = parseEther(side === 'token' ? tokens : quote);
+    if (current[side] >= amount) return;
+    const asset = side === 'token' ? token : usdt;
+    await initialPool(token);
     const data = encodeFunctionData({abi: erc20Abi, functionName: 'approve', args: [router, amount]});
+    setStage(`Approve ${side === 'token' ? 'the launch token' : 'USDT'} in Trust Wallet, then return here…`);
     const hash = await sendContractCall(asset, data);
-    const receipt = await market.waitForTransactionReceipt({hash, timeout: 90000});
-    if (receipt.status !== 'success') throw new Error('PancakeSwap approval failed.');
+    setApprovalHash(hash);
+    setStage('Waiting for approval confirmation…');
+    const receipt = await market.waitForTransactionReceipt({hash, timeout: 25000});
+    if (receipt.status !== 'success') throw new Error('PancakeSwap approval reverted.');
+    setAllowances(await readAllowances(token, owner));
   }
 
   async function addLiquidity() {
@@ -177,11 +219,11 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
       market.readContract({address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [owner]})));
     if (tokenBalance < tokenAmount || usdtBalance < quoteAmount) throw new Error('Wallet balance is too low for this deposit.');
     await initialPool(token);
-    setStage('Approve the exact token amount in your wallet…');
-    await approve(token, tokenAmount);
-    setStage('Approve the exact USDT amount in your wallet…');
-    await approve(usdt, quoteAmount);
-    await initialPool(token);
+    const current = await readAllowances(token, owner);
+    setAllowances(current);
+    if (current.token < tokenAmount || current.usdt < quoteAmount) {
+      throw new Error('Both on-chain approvals must be confirmed before adding liquidity.');
+    }
     const data = encodeFunctionData({
       abi: routerAbi, functionName: 'addLiquidity',
       args: [token, usdt, tokenAmount, quoteAmount, tokenAmount, quoteAmount, owner, BigInt(Math.floor(Date.now() / 1000) + 600)],
@@ -206,6 +248,9 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
     setPublished(true);
     onPublished();
   }
+
+  const tokenApproved = !!allowances && validAmounts && allowances.token >= parseEther(tokens);
+  const usdtApproved = !!allowances && validAmounts && allowances.usdt >= parseEther(quote);
 
   return <div className="receipt">
     <h3>Mainnet test launch</h3>
@@ -258,11 +303,20 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
       {!walletReady && <p role="status">{address
         ? 'Switch to BNB Smart Chain mainnet in Launch wallet above to continue.'
         : 'Connect a wallet in Launch wallet above to continue.'}</p>}
-      <button className="primary" disabled={!walletReady || !!stage || (review === 'deploy' && !factory)} onClick={() => {
-        const action = review === 'deploy' ? deploy : addLiquidity;
-        setReview(undefined); void run(action);
-      }}>Confirm in wallet</button>
-      <button onClick={() => setReview(undefined)}>Cancel</button>
+      {review === 'deploy' ? <button className="primary" disabled={!walletReady || !!stage || !factory} onClick={() => {
+        setReview(undefined); void run(deploy);
+      }}>Confirm in wallet</button> : <>
+        <dl><dt>Launch token</dt><dd>{allowances ? tokenApproved ? 'Approved' : 'Approval needed' : 'Checking…'}</dd>
+          <dt>USDT</dt><dd>{allowances ? usdtApproved ? 'Approved' : 'Approval needed' : 'Checking…'}</dd></dl>
+        {approvalHash && <p><a href={explorer + 'tx/' + approvalHash} target="_blank" rel="noreferrer">Latest approval ↗</a></p>}
+        {allowances && !tokenApproved && <button disabled={!walletReady || !!stage}
+          onClick={() => void run(() => approve('token'))}>Approve launch token</button>}
+        {allowances && !usdtApproved && <button disabled={!walletReady || !!stage}
+          onClick={() => void run(() => approve('usdt'))}>Approve USDT</button>}
+        <button className="primary" disabled={!walletReady || !!stage || !!liquidityHash || !tokenApproved || !usdtApproved}
+          onClick={() => void run(addLiquidity)}>Add Liquidity in Trust Wallet</button>
+      </>}
+      <button disabled={!!stage} onClick={() => setReview(undefined)}>Close review</button>
     </div>}
     {token && <button disabled={!!stage || !!review || published} onClick={() => {
       if (window.confirm('Replace the featured token on the Nora Invest dashboard?')) void run(publish);
