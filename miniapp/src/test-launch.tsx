@@ -34,9 +34,12 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
   const [stage, setStage] = useState('');
   const [error, setError] = useState('');
   const [deployHash, setDeployHash] = useState<Hex>();
+  const [recovery, setRecovery] = useState('');
   const [liquidityHash, setLiquidityHash] = useState<Hex>();
   const [review, setReview] = useState<'deploy' | 'liquidity'>();
   const [published, setPublished] = useState(false);
+  const receiptKey = factory && address
+    ? `nora-test-deploy:${factory.toLowerCase()}:${address.toLowerCase()}` : undefined;
   const walletReady = !!provider && !!address && onBsc;
   const validAmounts = decimal.test(tokens) && decimal.test(quote) &&
     parseEther(tokens) > 0n && parseEther(tokens) <= parseEther(totalSupply) && parseEther(quote) > 0n;
@@ -55,6 +58,24 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
     setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [logo]);
+
+  useEffect(() => {
+    if (!receiptKey) return;
+    try {
+      const saved = localStorage.getItem(receiptKey);
+      if (saved && /^0x[0-9a-f]{64}$/i.test(saved)) setRecovery(saved);
+    } catch {
+      // Public transaction hashes can still be entered manually.
+    }
+  }, [receiptKey]);
+
+  function rememberDeployment(hash: Hex) {
+    setDeployHash(hash);
+    setRecovery(hash);
+    if (!receiptKey) return;
+    try {localStorage.setItem(receiptKey, hash);}
+    catch { /* Continue with the current session. */ }
+  }
 
   async function run(task: () => Promise<void>) {
     setError('');
@@ -76,7 +97,12 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
   }
 
   async function readDeployment(hash: Hex) {
+    if (!factory || !address) throw new Error('Connect the wallet that approved this deployment.');
     const receipt = await market.waitForTransactionReceipt({hash, confirmations: 2, timeout: 90000});
+    if (receipt.to?.toLowerCase() !== factory.toLowerCase() ||
+        receipt.from.toLowerCase() !== address.toLowerCase()) {
+      throw new Error('This transaction must be from the connected wallet to the Nora Invest factory.');
+    }
     if (receipt.status !== 'success') {
       setDeployHash(undefined);
       throw new Error('Token deployment did not succeed.');
@@ -86,6 +112,7 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
       if (log.address.toLowerCase() !== factory?.toLowerCase()) continue;
       const decoded = decodeEventLog({abi: deploymentEvent, data: log.data, topics: log.topics});
       if (decoded.args.creator.toLowerCase() === receipt.from.toLowerCase()) {
+        rememberDeployment(hash);
         setToken(decoded.args.token);
         return;
       }
@@ -117,7 +144,7 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
     });
     setStage('Confirm token deployment in your wallet…');
     const hash = await sendContractCall(factory, data);
-    setDeployHash(hash);
+    rememberDeployment(hash);
     setStage('Waiting for deployment confirmation…');
     await readDeployment(hash);
   }
@@ -207,7 +234,21 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
       onClick={() => setReview('deploy')}>Review deploy</button>}
     {deployHash && <p><a href={explorer + 'tx/' + deployHash} target="_blank" rel="noreferrer">Deployment transaction ↗</a></p>}
     {deployHash && !token && !stage && <button onClick={() => void run(() => readDeployment(deployHash))}>Check deployment</button>}
-    {token && <p><a href={explorer + 'token/' + token} target="_blank" rel="noreferrer">Token contract ↗</a></p>}
+    {!token && !stage && !review && <details open={recovery ? true : undefined}>
+      <summary>Recover a deployment from Trust Wallet</summary>
+      <form onSubmit={event => {
+        event.preventDefault();
+        const hash = recovery.match(/0x[0-9a-f]{64}(?![0-9a-f])/i)?.[0] as Hex | undefined;
+        if (hash) void run(() => readDeployment(hash));
+        else setError('Paste the transaction hash or its BscScan link from Trust Wallet.');
+      }}>
+        <label>Transaction hash or BscScan link<input value={recovery} onChange={event => setRecovery(event.target.value)}
+          maxLength={300} placeholder="0x…"/></label>
+        <button disabled={!factory || !address || !recovery.trim()}>Recover deployment</button>
+      </form>
+    </details>}
+    {token && <p role="status">Token deployment confirmed. <a href={explorer + 'token/' + token}
+      target="_blank" rel="noreferrer">{token} ↗</a></p>}
     {token && !liquidityHash && !review && <button disabled={!!stage || !validAmounts}
       onClick={() => setReview('liquidity')}>Review adding liquidity</button>}
     {liquidityHash && <p><a href={explorer + 'tx/' + liquidityHash} target="_blank" rel="noreferrer">Liquidity transaction ↗</a></p>}
