@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {createPublicClient, createWalletClient, custom, erc20Abi, formatEther, http,
+import {createPublicClient, encodeFunctionData, erc20Abi, formatEther, http, decodeEventLog, toHex,
   parseAbi, parseEther, zeroAddress, type Abi, type Address, type EIP1193Provider, type Hex} from 'viem';
 import {bsc} from 'viem/chains';
 import {BSC_CHAIN_ID, walletChainId} from './launch-network';
@@ -23,6 +23,7 @@ const decimal = /^[0-9]{1,12}(\.[0-9]{1,18})?$/;
 export default function TestLaunch({api, provider, address, onBsc, onPublished}: {
   api: Api; provider?: EIP1193Provider; address?: Address; onBsc: boolean; onPublished: () => void;
 }) {
+  const [factory, setFactory] = useState<Address>();
   const [name, setName] = useState('');
   const [symbol, setSymbol] = useState('TEST');
   const [tokens, setTokens] = useState('10');
@@ -41,6 +42,14 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
     parseEther(tokens) > 0n && parseEther(tokens) <= parseEther(totalSupply) && parseEther(quote) > 0n;
 
   useEffect(() => {
+    let active = true;
+    api<{factory: Address | ''}>('/api/linked/launch-wallet').then(config => {
+      if (active) setFactory(config.factory || undefined);
+    }).catch(() => {if (active) setError('Could not load the factory configuration.');});
+    return () => {active = false;};
+  }, [api]);
+
+  useEffect(() => {
     if (!logo) { setPreview(''); return; }
     const url = URL.createObjectURL(logo);
     setPreview(url);
@@ -57,32 +66,57 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
 
   async function wallet() {
     if (!provider || !address || !onBsc) throw new Error('Connect your wallet on BNB Smart Chain mainnet.');
-    const client = createWalletClient({chain: bsc, account: address, transport: custom(provider)});
-    const [chain, accounts] = await Promise.all([provider.request({method: 'eth_chainId'}), client.getAddresses()]);
+    const [chain, accounts] = await Promise.all([
+      provider.request({method: 'eth_chainId'}), provider.request({method: 'eth_accounts'}),
+    ]);
     if (walletChainId(chain) !== BSC_CHAIN_ID || accounts[0]?.toLowerCase() !== address.toLowerCase()) {
       throw new Error('The wallet account or network changed. Reconnect before confirming.');
     }
-    return {client, owner: address};
+    return {provider, owner: address};
   }
 
   async function readDeployment(hash: Hex) {
     const receipt = await market.waitForTransactionReceipt({hash, confirmations: 2, timeout: 90000});
-    if (receipt.status !== 'success' || !receipt.contractAddress) {
+    if (receipt.status !== 'success') {
       setDeployHash(undefined);
       throw new Error('Token deployment did not succeed.');
     }
-    setToken(receipt.contractAddress);
+    const deploymentEvent = parseAbi(['event TokenCreated(address indexed creator, address indexed token)']);
+    for (const log of receipt.logs) {
+      if (log.address.toLowerCase() !== factory?.toLowerCase()) continue;
+      const decoded = decodeEventLog({abi: deploymentEvent, data: log.data, topics: log.topics});
+      if (decoded.args.creator.toLowerCase() === receipt.from.toLowerCase()) {
+        setToken(decoded.args.token);
+        return;
+      }
+    }
+    throw new Error('No token creation event was found. Check the transaction before retrying.');
+  }
+
+  async function sendContractCall(to: Address, data: Hex) {
+    const {owner} = await wallet();
+    const [estimate, nonce] = await Promise.all([
+      market.estimateGas({account: owner, to, data}),
+      market.getTransactionCount({address: owner, blockTag: 'pending'}),
+    ]);
+    const {provider} = await wallet();
+    return provider.request({method: 'eth_sendTransaction', params: [{
+      from: owner, to, data, chainId: toHex(BSC_CHAIN_ID), nonce: toHex(nonce),
+      gas: toHex(estimate * 120n / 100n), value: '0x0',
+    }]});
   }
 
   async function deploy() {
-    const {client, owner} = await wallet();
-    const abi = artifact.abi as Abi;
-    const data = artifact.bytecode as Hex;
-    const args = [name.trim(), symbol.trim().toUpperCase()];
-    const {encodeDeployData} = await import('viem');
-    const gas = await market.estimateGas({account: owner, data: encodeDeployData({abi, bytecode: data, args})});
+    if (!factory) throw new Error('The token factory is not configured.');
+    const bytecode = await market.getCode({address: factory});
+    if (bytecode?.toLowerCase() !== artifact.runtime.toLowerCase()) {
+      throw new Error('Factory code does not match the Nora Invest build.');
+    }
+    const data = encodeFunctionData({
+      abi: artifact.abi as Abi, functionName: 'createToken', args: [name.trim(), symbol.trim().toUpperCase()],
+    });
     setStage('Confirm token deployment in your wallet…');
-    const hash = await client.deployContract({abi, bytecode: data, args, gas: gas * 120n / 100n});
+    const hash = await sendContractCall(factory, data);
     setDeployHash(hash);
     setStage('Waiting for deployment confirmation…');
     await readDeployment(hash);
@@ -98,12 +132,11 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
   }
 
   async function approve(asset: Address, amount: bigint) {
-    const {client, owner} = await wallet();
+    const {owner} = await wallet();
     const allowance = await market.readContract({address: asset, abi: erc20Abi, functionName: 'allowance', args: [owner, router]});
     if (allowance >= amount) return;
-    const {request} = await market.simulateContract({address: asset, abi: erc20Abi,
-      functionName: 'approve', args: [router, amount], account: owner});
-    const hash = await client.writeContract(request);
+    const data = encodeFunctionData({abi: erc20Abi, functionName: 'approve', args: [router, amount]});
+    const hash = await sendContractCall(asset, data);
     const receipt = await market.waitForTransactionReceipt({hash, timeout: 90000});
     if (receipt.status !== 'success') throw new Error('PancakeSwap approval failed.');
   }
@@ -122,13 +155,12 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
     setStage('Approve the exact USDT amount in your wallet…');
     await approve(usdt, quoteAmount);
     await initialPool(token);
-    const {client} = await wallet();
-    const {request} = await market.simulateContract({
-      address: router, abi: routerAbi, functionName: 'addLiquidity', account: owner,
+    const data = encodeFunctionData({
+      abi: routerAbi, functionName: 'addLiquidity',
       args: [token, usdt, tokenAmount, quoteAmount, tokenAmount, quoteAmount, owner, BigInt(Math.floor(Date.now() / 1000) + 600)],
     });
     setStage('Confirm adding liquidity in your wallet…');
-    const hash = await client.writeContract(request);
+    const hash = await sendContractCall(router, data);
     setLiquidityHash(hash);
     setStage('Waiting for pool confirmation…');
     const receipt = await market.waitForTransactionReceipt({hash, confirmations: 2, timeout: 90000});
@@ -152,6 +184,7 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
     <h3>Mainnet test launch</h3>
     <p>BNB Smart Chain · {supplyLabel} fixed-supply tokens · PancakeSwap V2 / USDT</p>
     <p className="muted">Deploys a plain ERC-20. Initial pool liquidity goes to your wallet unlocked. Wallet confirmations use real BNB for gas.</p>
+    {!factory && <p className="muted">Connect a deployed mainnet factory to enable signing.</p>}
     {error && <p role="alert">{error}</p>}{stage && <p role="status">{stage}</p>}
     <fieldset disabled={!!stage || !!review}>
       {!deployHash && <>
@@ -184,7 +217,7 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
       {!walletReady && <p role="status">{address
         ? 'Switch to BNB Smart Chain mainnet in Launch wallet above to continue.'
         : 'Connect a wallet in Launch wallet above to continue.'}</p>}
-      <button className="primary" disabled={!walletReady || !!stage} onClick={() => {
+      <button className="primary" disabled={!walletReady || !!stage || (review === 'deploy' && !factory)} onClick={() => {
         const action = review === 'deploy' ? deploy : addLiquidity;
         setReview(undefined); void run(action);
       }}>Confirm in wallet</button>

@@ -431,7 +431,9 @@ def linked_admin(user=Depends(authorize)):
 @app.get("/api/linked/launch-wallet")
 def launch_wallet_config(admin=Depends(linked_admin)):
     project_id = os.getenv("NORA_WALLETCONNECT_PROJECT_ID", "").strip()
-    return {"project_id": project_id if re.fullmatch(r"[a-fA-F0-9]{32}", project_id) else "",
+    factory = os.getenv("NORA_TEST_TOKEN_FACTORY", "").strip()
+    return {"factory": factory if re.fullmatch(r"0x[a-fA-F0-9]{40}", factory) else "",
+            "project_id": project_id if re.fullmatch(r"[a-fA-F0-9]{32}", project_id) else "",
             "chain_id": 56}
 
 

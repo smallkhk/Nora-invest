@@ -10,11 +10,11 @@ const output = JSON.parse(solc.compile(JSON.stringify({
   settings: {
     optimizer: {enabled: true, runs: 200},
     evmVersion: 'paris',
-    outputSelection: {'*': {'*': ['abi', 'evm.bytecode.object']}},
+    outputSelection: {'*': {'*': ['abi', 'evm.bytecode.object', 'evm.deployedBytecode.object']}},
   },
 }), {import: path => ({contents: readFileSync(require.resolve(path), 'utf8')})}));
 for (const error of output.errors ?? []) {
   if (error.severity === 'error') throw new Error(error.formattedMessage);
 }
-const {abi, evm} = output.contracts[source].NoraTestToken;
-writeFileSync('src/test-token-artifact.json', JSON.stringify({abi, bytecode: '0x' + evm.bytecode.object}) + '\n');
+const {abi, evm} = output.contracts[source].NoraTestTokenFactory;
+writeFileSync('src/test-token-artifact.json', JSON.stringify({abi, bytecode: '0x' + evm.bytecode.object, runtime: '0x' + evm.deployedBytecode.object}) + '\n');
