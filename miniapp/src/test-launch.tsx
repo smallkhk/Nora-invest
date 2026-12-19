@@ -36,6 +36,7 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
   const [liquidityHash, setLiquidityHash] = useState<Hex>();
   const [review, setReview] = useState<'deploy' | 'liquidity'>();
   const [published, setPublished] = useState(false);
+  const walletReady = !!provider && !!address && onBsc;
   const validAmounts = decimal.test(tokens) && decimal.test(quote) &&
     parseEther(tokens) > 0n && parseEther(tokens) <= parseEther(totalSupply) && parseEther(quote) > 0n;
 
@@ -169,18 +170,21 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
       <label>USDT for the pool<input inputMode="decimal" value={quote} onChange={event => setQuote(event.target.value)}/></label>
       {validAmounts && <p>Initial quote: {formatEther(parseEther(quote) * 10n ** 18n / parseEther(tokens))} USDT per token</p>}
     </fieldset>
-    {!deployHash && <button disabled={!!stage || !!review || !onBsc || !name.trim() || !/^[A-Za-z0-9]{2,10}$/.test(symbol)}
+    {!deployHash && <button disabled={!!stage || !!review || !name.trim() || !/^[A-Za-z0-9]{2,10}$/.test(symbol)}
       onClick={() => setReview('deploy')}>Review deploy</button>}
     {deployHash && <p><a href={explorer + 'tx/' + deployHash} target="_blank" rel="noreferrer">Deployment transaction ↗</a></p>}
     {deployHash && !token && !stage && <button onClick={() => void run(() => readDeployment(deployHash))}>Check deployment</button>}
     {token && <p><a href={explorer + 'token/' + token} target="_blank" rel="noreferrer">Token contract ↗</a></p>}
-    {token && !liquidityHash && <button disabled={!!stage || !!review || !onBsc || !validAmounts}
+    {token && !liquidityHash && <button disabled={!!stage || !!review || !validAmounts}
       onClick={() => setReview('liquidity')}>Review adding liquidity</button>}
     {liquidityHash && <p><a href={explorer + 'tx/' + liquidityHash} target="_blank" rel="noreferrer">Liquidity transaction ↗</a></p>}
     {review && <div>
       <p>{review === 'deploy' ? `Mint ${supplyLabel} ${symbol.toUpperCase()} (${name.trim()}) to your connected wallet?`
         : `Add ${tokens} tokens and ${quote} USDT, with unlocked LP tokens sent to the connected wallet?`}</p>
-      <button className="primary" onClick={() => {
+      {!walletReady && <p role="status">{address
+        ? 'Switch to BNB Smart Chain mainnet in Launch wallet above to continue.'
+        : 'Connect a wallet in Launch wallet above to continue.'}</p>}
+      <button className="primary" disabled={!walletReady || !!stage} onClick={() => {
         const action = review === 'deploy' ? deploy : addLiquidity;
         setReview(undefined); void run(action);
       }}>Confirm in wallet</button>
