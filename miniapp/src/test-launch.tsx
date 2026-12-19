@@ -8,6 +8,8 @@ type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
 const router = '0x10ED43C718714eb63d5aA57B78B54704E256024E';
 const usdt = '0x55d398326f99059fF775485246999027B3197955';
 const gasChain = 56;
+const totalSupply = '100000';
+const supplyLabel = Number(totalSupply).toLocaleString('en-US');
 const market = createPublicClient({chain: bsc, transport: http('https://bsc-rpc.publicnode.com')});
 const factoryAbi = parseAbi(['function getPair(address,address) view returns (address)']);
 const routerAbi = parseAbi([
@@ -35,7 +37,7 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
   const [review, setReview] = useState<'deploy' | 'liquidity'>();
   const [published, setPublished] = useState(false);
   const validAmounts = decimal.test(tokens) && decimal.test(quote) &&
-    parseEther(tokens) > 0n && parseEther(tokens) <= parseEther('100') && parseEther(quote) > 0n;
+    parseEther(tokens) > 0n && parseEther(tokens) <= parseEther(totalSupply) && parseEther(quote) > 0n;
 
   useEffect(() => {
     if (!logo) { setPreview(''); return; }
@@ -147,7 +149,7 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
 
   return <div className="receipt">
     <h3>Mainnet test launch</h3>
-    <p>BNB Smart Chain · 100 fixed-supply tokens · PancakeSwap V2 / USDT</p>
+    <p>BNB Smart Chain · {supplyLabel} fixed-supply tokens · PancakeSwap V2 / USDT</p>
     <p className="muted">Deploys a plain ERC-20. Initial pool liquidity goes to your wallet unlocked. Wallet confirmations use real BNB for gas.</p>
     {error && <p role="alert">{error}</p>}{stage && <p role="status">{stage}</p>}
     <fieldset disabled={!!stage || !!review}>
@@ -176,7 +178,7 @@ export default function TestLaunch({api, provider, address, onBsc, onPublished}:
       onClick={() => setReview('liquidity')}>Review adding liquidity</button>}
     {liquidityHash && <p><a href={explorer + 'tx/' + liquidityHash} target="_blank" rel="noreferrer">Liquidity transaction ↗</a></p>}
     {review && <div>
-      <p>{review === 'deploy' ? `Mint 100 ${symbol.toUpperCase()} (${name.trim()}) to your connected wallet?`
+      <p>{review === 'deploy' ? `Mint ${supplyLabel} ${symbol.toUpperCase()} (${name.trim()}) to your connected wallet?`
         : `Add ${tokens} tokens and ${quote} USDT, with unlocked LP tokens sent to the connected wallet?`}</p>
       <button className="primary" onClick={() => {
         const action = review === 'deploy' ? deploy : addLiquidity;
