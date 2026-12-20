@@ -1,0 +1,112 @@
+import {useEffect, useState} from 'react';
+import {walletChainId} from './launch-network';
+
+type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
+type Network = 'ETH' | 'BSC' | 'BTC';
+type AddressRow = {network: Network; address: string};
+type Wallet = {request(args: {method: string}): Promise<unknown>};
+const endpoint = '/api/linked/reserve-addresses';
+const labels = {ETH: 'Ethereum', BSC: 'BNB Smart Chain', BTC: 'Bitcoin'};
+const ids = {ETH: 1, BSC: 56};
+
+export function ReserveAddresses({api}: {api: Api}) {
+  const [network, setNetwork] = useState<Network>('ETH');
+  const [addresses, setAddresses] = useState<AddressRow[]>([]);
+  const [projectId, setProjectId] = useState('');
+  const [address, setAddress] = useState('');
+  const [review, setReview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState<AddressRow>();
+
+  useEffect(() => {
+    let mounted = true;
+    api<{addresses: AddressRow[]; project_id: string}>(endpoint).then(result => {
+      if (mounted) {setAddresses(result.addresses); setProjectId(result.project_id);}
+    }).catch(() => {if (mounted) setError('Could not load saved addresses.');});
+    return () => {mounted = false;};
+  }, [api]);
+
+  async function connect() {
+    if (network === 'BTC') return;
+    const chain = ids[network];
+    setBusy(true);
+    setError('');
+    setSaved(undefined);
+    try {
+      const injected = (window as Window & {ethereum?: Wallet}).ethereum;
+      let accounts: unknown;
+      let networkId: unknown;
+      if (injected) {
+        accounts = await injected.request({method: 'eth_requestAccounts'});
+        networkId = await injected.request({method: 'eth_chainId'});
+      } else {
+        if (!projectId) throw new Error('WalletConnect is unavailable. Paste your address to continue.');
+        const {EthereumProvider} = await import('@walletconnect/ethereum-provider');
+        const provider = await EthereumProvider.init({
+          projectId, chains: [chain], methods: ['eth_accounts', 'eth_chainId'], optionalMethods: [],
+          showQrModal: true,
+          metadata: {name: 'Nora Invest', description: 'Read a reserve payout address',
+            url: window.location.origin, icons: []},
+        });
+        if (!provider.session) await provider.connect();
+        accounts = await provider.request({method: 'eth_accounts'});
+        networkId = await provider.request({method: 'eth_chainId'});
+      }
+      if (walletChainId(networkId) !== chain) throw new Error('Switch your wallet to ' + labels[network] + ' and try again.');
+      const selected = Array.isArray(accounts) ? accounts[0] : undefined;
+      if (typeof selected !== 'string' || !/^0x[0-9a-f]{40}$/i.test(selected)) {
+        throw new Error('The wallet did not share a valid address.');
+      }
+      setAddress(selected);
+      setReview(true);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not read the wallet address.');
+    } finally {setBusy(false);}
+  }
+
+  async function saveAddress() {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<AddressRow>(endpoint, {
+        method: 'PUT', body: JSON.stringify({network, address: address.trim()}),
+      });
+      setAddresses(previous => [...previous.filter(row => row.network !== result.network), result]);
+      setSaved(result);
+      setReview(false);
+      setAddress('');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not save the address.');
+    } finally {setBusy(false);}
+  }
+
+  return <section className="card">
+    <h1>Reserve payout addresses</h1>
+    <p className="muted">Save a destination for future payouts. No fee and no funds move when you save.</p>
+    {error && <p role="alert">{error}</p>}
+    {saved && <p role="status"><b>Address added to reserve</b> · {labels[saved.network]}</p>}
+    <form onSubmit={event => {
+      event.preventDefault();
+      if (review) void saveAddress();
+      else if (address.trim()) {setError(''); setReview(true);}
+    }}>
+      <label>Network<select disabled={busy || review} value={network} onChange={event => {
+        setNetwork(event.target.value as Network); setAddress(''); setError(''); setSaved(undefined);
+      }}>
+        {Object.entries(labels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+      </select></label>
+      <label>Payout address<input required maxLength={100} autoComplete="off" spellCheck={false}
+        readOnly={review || busy} value={address} onChange={event => {setAddress(event.target.value); setSaved(undefined);}}/></label>
+      {!review && network !== 'BTC' && <button type="button" disabled={busy} onClick={() => void connect()}>Connect wallet</button>}
+      {review && <p>Confirm this address on <b>{labels[network]} mainnet</b>.</p>}
+      <button className="primary" disabled={busy || !address.trim()}>{review ? 'Save address' : 'Review address'}</button>
+      {review && <button type="button" disabled={busy} onClick={() => setReview(false)}>Edit address</button>}
+    </form>
+    {!!addresses.length && <div className="stack">
+      <h2>Saved addresses</h2>
+      {addresses.map(row => <div className="receipt" key={row.network}><b>{labels[row.network]}</b>
+        <p style={{overflowWrap: 'anywhere'}}>{row.address}</p></div>)}
+    </div>}
+  </section>;
+}

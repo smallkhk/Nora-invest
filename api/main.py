@@ -104,6 +104,10 @@ def connect():
             PRIMARY KEY(chain,contract)
         );
         CREATE TABLE IF NOT EXISTS launch_coin(id INTEGER PRIMARY KEY CHECK(id=1),chain TEXT,contract TEXT);
+        CREATE TABLE IF NOT EXISTS reserve_addresses (
+            user_id INTEGER NOT NULL, network TEXT NOT NULL, address TEXT NOT NULL,
+            PRIMARY KEY(user_id, network)
+        );
         CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id INTEGER,expires INTEGER);
         CREATE TABLE IF NOT EXISTS launches(hash TEXT PRIMARY KEY,expires INTEGER);
         CREATE TABLE IF NOT EXISTS demo_ids(user_id INTEGER PRIMARY KEY, id_state TEXT DEFAULT 'Not started',
@@ -273,6 +277,30 @@ def check_address(body):
         raise HTTPException(422, "Use a valid mainnet address for the selected network.")
 
 
+@app.get("/api/linked/reserve-addresses")
+def reserve_addresses(user=Depends(authorize), db=Depends(database)):
+    require_linked(user)
+    return {"addresses": [dict(row) for row in db.execute(
+        "SELECT network,address FROM reserve_addresses WHERE user_id=? ORDER BY network", (user,)
+    )], "project_id": walletconnect_project_id()}
+
+
+@app.put("/api/linked/reserve-addresses")
+def add_reserve_address(body: PayoutAddress, user=Depends(authorize), db=Depends(database)):
+    require_linked(user)
+    body.address = body.address.strip()
+    check_address(body)
+    if body.network != "BTC" and int(body.address, 16) == 0:
+        raise HTTPException(422, "Use a nonzero payout address.")
+    with db:
+        db.execute(
+            "INSERT INTO reserve_addresses(user_id,network,address) VALUES (?,?,?) "
+            "ON CONFLICT(user_id,network) DO UPDATE SET address=excluded.address",
+            (user, body.network, body.address),
+        )
+    return {"message": "Address added to reserve", "network": body.network, "address": body.address}
+
+
 @app.get("/api/linked/withdrawal-addresses")
 def payout_addresses(user=Depends(authorize), db=Depends(ledger_database)):
     require_linked(user)
@@ -429,12 +457,16 @@ def linked_admin(user=Depends(authorize)):
     return user
 
 
+def walletconnect_project_id():
+    project_id = os.getenv("NORA_WALLETCONNECT_PROJECT_ID", "").strip()
+    return project_id if re.fullmatch(r"[a-fA-F0-9]{32}", project_id) else ""
+
+
 @app.get("/api/linked/launch-wallet")
 def launch_wallet_config(admin=Depends(linked_admin)):
-    project_id = os.getenv("NORA_WALLETCONNECT_PROJECT_ID", "").strip()
     factory = os.getenv("NORA_TEST_TOKEN_FACTORY", "").strip()
     return {"factory": factory if re.fullmatch(r"0x[a-fA-F0-9]{40}", factory) else "",
-            "project_id": project_id if re.fullmatch(r"[a-fA-F0-9]{32}", project_id) else "",
+            "project_id": walletconnect_project_id(),
             "chain_id": 56}
 
 

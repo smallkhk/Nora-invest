@@ -6,6 +6,7 @@ import {DEFAULT_THEME, FloatingBackground, FloatingObjects, getTheme, ThemeGalle
 import './style.css';
 import {LinkedInbox, SupportPreview} from './inbox';
 import {LaunchCoin} from './launch-coin';
+import {ReserveAddresses} from './reserve-addresses';
 import {LaunchWallet} from './launch-wallet';
 import {Notifications} from './notifications';
 
@@ -246,10 +247,11 @@ function App(){
  {page==='Support'&&!profile.demo&&<LinkedInbox api={api} admin={false} requestId={supportRequest} initialTicket={supportTicket}/>}
  {page==='Support'&&profile.demo&&<><h1>Support</h1><section className="card"><h2>Demo help</h2><p className="muted">No real payments or identity documents are accepted in this demo. Use a ticket to report an issue.</p></section><section className="card"><h2>Your tickets</h2>{tickets.map(t=><button className="item" key={t.id} onClick={()=>void run(async()=>setTicket(await api<Ticket>('/api/support/tickets/'+t.id)))}><span><b>{t.subject}</b><small>{t.status}</small></span><ChevronRight size={18}/></button>)}
  {ticket?<><h3>{ticket.subject}</h3>{ticket.messages?.map(m=><div className="receipt" key={m.id}><small>{m.staff?'Staff':'You'} · {m.created}</small><p>{m.body}</p></div>)}{ticket.status!=='resolved'&&<form onSubmit={e=>{e.preventDefault();void run(async()=>{setTicket(await post<Ticket>('/api/support/tickets/'+ticket.id+'/messages',{body:message}));setMessage('');});}}><label>Reply<textarea value={message} onChange={e=>setMessage(e.target.value)} required/></label><button className="primary" disabled={busy}>Send reply</button></form>}<button onClick={()=>{setTicket(undefined);setMessage('');}}>New ticket</button></>:<form onSubmit={e=>{e.preventDefault();void run(async()=>{setTicket(await post<Ticket>('/api/support/tickets',{subject,body:message}));setTickets(await api<Ticket[]>('/api/support/tickets'));setSubject('');setMessage('');});}}><label>Subject<input required value={subject} onChange={e=>setSubject(e.target.value)}/></label><label>Message<textarea required value={message} onChange={e=>setMessage(e.target.value)}/></label><button className="primary" disabled={busy}>Create ticket</button></form>}</section></>}
+ {page==='Reserve'&&!profile.demo&&<ReserveAddresses api={api}/>}
  {page==='TokenLaunch'&&profile.can_brand&&<><button onClick={()=>switchPage('Profile')}>← Admin settings</button>
    <h1>Token launch</h1><LaunchWallet api={api} onPublished={()=>switchPage('Home')}/></>}
  {page==='AdminInbox'&&profile.can_brand&&<LinkedInbox api={api} admin/>}
- {page==='Profile'&&!profile.demo&&<><h1>Profile</h1><section className="card"><h2>{profile.name}</h2><form onSubmit={e=>{e.preventDefault();void run(async()=>{
+ {page==='Profile'&&!profile.demo&&<><h1>Profile</h1><button onClick={()=>switchPage('Reserve')}>Reserve payout addresses</button><section className="card"><h2>{profile.name}</h2><form onSubmit={e=>{e.preventDefault();void run(async()=>{
  setProfile(await post<Profile>('/api/linked/profile',{legal_name:legal,email},'PATCH'));setNotice('Profile saved in the bot and Mini App.');
  })}}><label>Full name<input value={legal} maxLength={120} readOnly={['pending','approved','uploading'].includes(profile.identity.toLowerCase())} onChange={e=>setLegal(e.target.value)}/></label>
  <label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><button className="primary" disabled={busy}>Save profile</button></form>
