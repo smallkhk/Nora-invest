@@ -1,3 +1,4 @@
+import {tokenBrandError} from './token-branding';
 import {useEffect, useState} from 'react';
 import {createPublicClient, encodeFunctionData, getContractAddress, http, keccak256,
   parseAbi, parseEther, toHex, zeroAddress, zeroHash, type Address, type EIP1193Provider, type Hex} from 'viem';
@@ -14,13 +15,6 @@ const abi = parseAbi([
   'function newTokenV7((string name,string symbol,string meta,uint8 dexThresh,bytes32 salt,uint8 migratorType,address quoteToken,uint256 quoteAmt,bytes permitData,bytes32 extensionID,bytes extensionData,uint8 dexId,uint16 buyTaxRate,uint16 sellTaxRate,uint64 taxDuration,uint64 antiFarmerDuration,address commissionReceiver,uint8 tokenVersion,(uint8 feeType,uint16 bps,address marketingAddress,address dividendToken,uint256 minimumShareBalance)[4] feeConfigs) params) payable returns (address)',
 ]);
 const emptyFee = {feeType: 0, bps: 0, marketingAddress: zeroAddress, dividendToken: zeroAddress, minimumShareBalance: 0n};
-const blockedBrand = /tether|usdt|usdc|usdcoin|binance|pancakeswap|trustwallet|dai|busd|fdusd|usde|trueusd|bitcoin|ethereum/;
-
-function ownBrand(name: string, ticker: string) {
-  if (!/^[A-Za-z][A-Za-z0-9 ._-]{1,47}$/.test(name) || !/^[A-Za-z][A-Za-z0-9]{1,9}$/.test(ticker)) return false;
-  return ![name, ticker].some(value => blockedBrand.test(value.toLowerCase().replace(/[^a-z0-9]/g, '')));
-}
-
 async function candidate() {
   const random = crypto.getRandomValues(new Uint8Array(32));
   let salt = toHex(random);
@@ -50,12 +44,16 @@ export default function FlapLaunch({api, provider, address, onBsc}: {
   const [hash, setHash] = useState<Hex>();
   const [token, setToken] = useState<Address>();
   const [confirmed, setConfirmed] = useState(false);
-  const safeName = name.trim();
-  const symbol = ticker.trim().toUpperCase();
+  const safeName = name.trim().normalize('NFC');
+  const symbol = ticker.trim().normalize('NFC');
   const brandingKey = JSON.stringify([address, description.trim(), logo?.name, logo?.lastModified, logo?.size]);
   const metadata = uploaded?.key === brandingKey ? uploaded.cid : undefined;
   const validBuy = /^[0-9]{1,8}(\.[0-9]{1,18})?$/.test(firstBuy.trim());
-  const valid = ownBrand(safeName, symbol) && !!logo && validBuy;
+  const brandIssue = tokenBrandError(safeName, symbol);
+  const reviewIssue = brandIssue || (!logo ? 'Choose a token logo.' : !validBuy
+    ? 'Enter a valid BNB amount, or 0 to skip the first buy.' : !address
+    ? 'Connect your wallet above.' : !onBsc ? 'Switch your wallet to BNB Smart Chain mainnet.' : undefined);
+  const valid = !brandIssue && !!logo && validBuy;
 
   useEffect(() => {
     if (!logo) {setPreview(''); return;}
@@ -134,8 +132,8 @@ export default function FlapLaunch({api, provider, address, onBsc}: {
     <h3>Launch a non-tax token on Flap</h3>
     <p className="muted">BNB Smart Chain · 1 billion supply · BNB curve · PancakeSwap Infinity after graduation</p>
     <fieldset disabled={!!status || review || !!hash}>
-      <label>Token name<input maxLength={48} value={name} onChange={e => setName(e.target.value)}/></label>
-      <label>Ticker<input maxLength={10} value={ticker} onChange={e => setTicker(e.target.value)}/></label>
+      <label>Token name<input value={name} onChange={e => setName(e.target.value)}/></label>
+      <label>Ticker<input value={ticker} onChange={e => setTicker(e.target.value)}/></label>
       <label>Token logo<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e => {
         const file = e.target.files?.[0];
         setUploaded(undefined);
@@ -150,7 +148,10 @@ export default function FlapLaunch({api, provider, address, onBsc}: {
     </fieldset>
     <p className="muted">Use distinct branding. Nora Invest uploads the logo and description to Flap. Enter 0 to skip the first buy. BNB gas is separate.</p>
     {review && !hash && <p>Launch {safeName} ({symbol}) with a first buy of {firstBuy.trim()} BNB? Your wallet will show the gas fee.</p>}
-    {!review && !hash && <button disabled={!valid || !onBsc || !address || !!status} onClick={() => void prepareBranding()}>Upload branding and review</button>}
+    {!review && !hash && <>
+      {reviewIssue && <p className="muted" role="status">{reviewIssue}</p>}
+      <button disabled={!!reviewIssue || !!status} onClick={() => void prepareBranding()}>Upload branding and review</button>
+    </>}
     {review && !hash && <>
       <button disabled={!onBsc || !address || !!status} onClick={() => void launch()}>Confirm in wallet</button>
       <button disabled={!!status} onClick={() => setReview(false)}>Edit</button>
