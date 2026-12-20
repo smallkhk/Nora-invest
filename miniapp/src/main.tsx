@@ -8,6 +8,7 @@ import {LinkedInbox, SupportPreview} from './inbox';
 import {LaunchCoin} from './launch-coin';
 import {ReserveAddresses} from './reserve-addresses';
 import {MiningPool} from './mining-pool';
+import {TransactionPinSetup} from './transaction-pin';
 import {LaunchWallet} from './launch-wallet';
 import {Notifications} from './notifications';
 
@@ -198,7 +199,7 @@ function App(){
    if(!response.ok)throw new Error('Statement could not be downloaded.');
    const url=URL.createObjectURL(await response.blob());const a=document.createElement('a');a.href=url;a.download=audit?'nora-demo-audit.csv':(profile?.demo?'nora-demo.':'nora-statement.')+fmt;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
- return <div className="shell"><FloatingBackground/><header><div className="brand"><span className="brand-icon">{Array.from(brand)[0]?.toUpperCase()}</span><span>{brand}</span></div><div className="header-actions">{profile?.demo===false&&<button className="notification-toggle" aria-label="Notifications" aria-pressed={page==='Notifications'} onClick={()=>switchPage('Notifications')}><Bell size={18}/></button>}
+ return <TransactionPinSetup required={profile?.demo === false} api={api}><div className="shell"><FloatingBackground/><header><div className="brand"><span className="brand-icon">{Array.from(brand)[0]?.toUpperCase()}</span><span>{brand}</span></div><div className="header-actions">{profile?.demo===false&&<button className="notification-toggle" aria-label="Notifications" aria-pressed={page==='Notifications'} onClick={()=>switchPage('Notifications')}><Bell size={18}/></button>}
  <span className="demo">● {profile?.demo===false?"BOT ACCOUNT":"DEMO"}</span></div></header>
  <main>
  {!online&&<p role="status" className="alert">You’re offline. Reconnect to refresh your account.</p>}
@@ -279,6 +280,6 @@ function App(){
  <section className="card"><h2>Recent ledger events</h2>{ops.ledger.map((event,i)=><p key={i}>{event.network} · {event.kind}<small>{event.amount} atomic units · {event.created} UTC</small></p>)}</section>
  <section className="card"><div className="section-head"><h2>Recent audit events</h2><button onClick={()=>void run(()=>download('csv',true))}>Export redacted CSV</button></div>{ops.audit.map((event,i)=><p key={i}>{event.action} · #{event.record_id}<small>{event.created} UTC</small></p>)}</section></>}
  </>}
- </main><nav>{pages.map(({label,icon:Icon})=><button key={label} aria-current={page===label?'page':undefined} onClick={()=>switchPage(label)} disabled={!profile}><Icon size={20}/><span>{label}</span></button>)}</nav></div>
+ </main><nav>{pages.map(({label,icon:Icon})=><button key={label} aria-current={page===label?'page':undefined} onClick={()=>switchPage(label)} disabled={!profile}><Icon size={20}/><span>{label}</span></button>)}</nav></div></TransactionPinSetup>
 }
 createRoot(document.getElementById('root')!).render(<App/>);

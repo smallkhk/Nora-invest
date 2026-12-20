@@ -104,6 +104,10 @@ def connect():
             PRIMARY KEY(chain,contract)
         );
         CREATE TABLE IF NOT EXISTS launch_coin(id INTEGER PRIMARY KEY CHECK(id=1),chain TEXT,contract TEXT);
+        CREATE TABLE IF NOT EXISTS transaction_pins (
+            user_id INTEGER PRIMARY KEY, salt BLOB NOT NULL, digest BLOB NOT NULL,
+            failures INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS reserve_addresses (
             user_id INTEGER NOT NULL, network TEXT NOT NULL, address TEXT NOT NULL,
             PRIMARY KEY(user_id, network)
@@ -277,6 +281,63 @@ def check_address(body):
         raise HTTPException(422, "Use a valid mainnet address for the selected network.")
 
 
+class CreatePin(BaseModel):
+    pin: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class ReservePayoutAddress(PayoutAddress):
+    pin: str = Field(pattern=r"^[0-9]{6}$")
+
+
+def transaction_pin_hash(pin, salt):
+    return hashlib.scrypt(pin.encode("ascii"), salt=salt, n=2**15, r=8, p=1,
+                          maxmem=64 * 1024 * 1024, dklen=32)
+
+
+@app.get("/api/linked/transaction-pin")
+def transaction_pin_status(user=Depends(authorize), db=Depends(database)):
+    require_linked(user)
+    return {"configured": bool(db.execute("SELECT 1 FROM transaction_pins WHERE user_id=?", (user,)).fetchone())}
+
+
+@app.post("/api/linked/transaction-pin")
+def create_transaction_pin(body: CreatePin, user=Depends(authorize), db=Depends(database)):
+    require_linked(user)
+    if db.execute("SELECT 1 FROM transaction_pins WHERE user_id=?", (user,)).fetchone():
+        raise HTTPException(409, "A transaction PIN already exists.")
+    salt = secrets.token_bytes(16)
+    pin_hash = transaction_pin_hash(body.pin, salt)
+    with db:
+        result = db.execute(
+            "INSERT OR IGNORE INTO transaction_pins(user_id,salt,digest) VALUES (?,?,?)",
+            (user, salt, pin_hash),
+        )
+        if not result.rowcount:
+            raise HTTPException(409, "A transaction PIN already exists.")
+    return {"configured": True}
+
+
+def check_transaction_pin(db, user, pin):
+    row = db.execute(
+        "SELECT salt,digest,failures,locked_until FROM transaction_pins WHERE user_id=?", (user,)
+    ).fetchone()
+    if not row:
+        return 409, "Create your transaction PIN before saving an address."
+    salt, pin_hash, failures, locked_until = row
+    now = int(time.time())
+    if locked_until > now:
+        return 429, "Too many attempts. Try again after the 15-minute lockout."
+    if not hmac.compare_digest(transaction_pin_hash(pin, salt), pin_hash):
+        failures = (0 if locked_until else failures) + 1
+        db.execute("UPDATE transaction_pins SET failures=?, locked_until=? WHERE user_id=?",
+                   (failures, now + 900 if failures >= 5 else 0, user))
+        if failures >= 5:
+            return 429, "Too many attempts. Try again after the 15-minute lockout."
+        return 403, "Incorrect transaction PIN."
+    db.execute("UPDATE transaction_pins SET failures=0, locked_until=0 WHERE user_id=?", (user,))
+    return None
+
+
 @app.get("/api/linked/reserve-addresses")
 def reserve_addresses(user=Depends(authorize), db=Depends(database)):
     require_linked(user)
@@ -286,7 +347,7 @@ def reserve_addresses(user=Depends(authorize), db=Depends(database)):
 
 
 @app.put("/api/linked/reserve-addresses")
-def add_reserve_address(body: PayoutAddress, user=Depends(authorize), db=Depends(database)):
+def add_reserve_address(body: ReservePayoutAddress, user=Depends(authorize), db=Depends(database)):
     require_linked(user)
     body.address = body.address.strip()
     if body.network == "TRON":
@@ -305,11 +366,16 @@ def add_reserve_address(body: PayoutAddress, user=Depends(authorize), db=Depends
     if body.network in {"ETH", "BSC"} and int(body.address, 16) == 0:
         raise HTTPException(422, "Use a nonzero payout address.")
     with db:
-        db.execute(
-            "INSERT INTO reserve_addresses(user_id,network,address) VALUES (?,?,?) "
-            "ON CONFLICT(user_id,network) DO UPDATE SET address=excluded.address",
-            (user, body.network, body.address),
-        )
+        db.execute("BEGIN IMMEDIATE")
+        rejection = check_transaction_pin(db, user, body.pin)
+        if rejection is None:
+            db.execute(
+                "INSERT INTO reserve_addresses(user_id,network,address) VALUES (?,?,?) "
+                "ON CONFLICT(user_id,network) DO UPDATE SET address=excluded.address",
+                (user, body.network, body.address),
+            )
+    if rejection:
+        raise HTTPException(*rejection)
     return {"message": "Address added to reserve", "network": body.network, "address": body.address}
 
 

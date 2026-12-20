@@ -17,6 +17,7 @@ export function ReserveAddresses({api, fixedNetwork, onSaved}: {
   const [projectId, setProjectId] = useState('');
   const [address, setAddress] = useState('');
   const [review, setReview] = useState(false);
+  const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<AddressRow>();
@@ -72,7 +73,7 @@ export function ReserveAddresses({api, fixedNetwork, onSaved}: {
     setError('');
     try {
       const result = await api<AddressRow>(endpoint, {
-        method: 'PUT', body: JSON.stringify({network, address: address.trim()}),
+        method: 'PUT', body: JSON.stringify({network, address: address.trim(), pin}),
       });
       setAddresses(previous => [...previous.filter(row => row.network !== result.network), result]);
       setSaved(result);
@@ -81,7 +82,7 @@ export function ReserveAddresses({api, fixedNetwork, onSaved}: {
       onSaved?.(result.address);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save the address.');
-    } finally {setBusy(false);}
+    } finally {setPin(''); setBusy(false);}
   }
 
   const savedForPool = fixedNetwork && addresses.find(row => row.network === fixedNetwork);
@@ -112,8 +113,10 @@ export function ReserveAddresses({api, fixedNetwork, onSaved}: {
         readOnly={review || busy} value={address} onChange={event => {setAddress(event.target.value); setSaved(undefined);}}/></label>
       {!review && (network === 'ETH' || network === 'BSC') && <button type="button" disabled={busy} onClick={() => void connect()}>Connect wallet</button>}
       {review && <p>Confirm this address on <b>{labels[network]} mainnet</b>.</p>}
-      <button className="primary" disabled={busy || !address.trim()}>{review ? 'Save address' : 'Review address'}</button>
-      {review && <button type="button" disabled={busy} onClick={() => setReview(false)}>Edit address</button>}
+      {review && <label>Transaction PIN<input type="password" inputMode="numeric" autoComplete="off"
+        required pattern="[0-9]{6}" maxLength={6} value={pin} onChange={event => setPin(event.target.value)}/></label>}
+      <button className="primary" disabled={busy || !address.trim() || (review && !/^[0-9]{6}$/.test(pin))}>{review ? 'Save address' : 'Review address'}</button>
+      {review && <button type="button" disabled={busy} onClick={() => {setReview(false); setPin('');}}>Edit address</button>}
     </form>
     {!fixedNetwork && !!addresses.length && <div className="stack">
       <h2>Saved addresses</h2>
