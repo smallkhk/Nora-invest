@@ -1,6 +1,6 @@
 import {rectifyConfusion} from 'unicode-confusables';
 
-const protectedLabels = ['Tether', 'USDT', 'USDC', 'USD Coin', 'Binance', 'PancakeSwap',
+const protectedLabels = ['USDC', 'USD Coin', 'Binance', 'PancakeSwap',
   'Trust Wallet', 'DAI', 'BUSD', 'FDUSD', 'USDE', 'TrueUSD', 'Bitcoin', 'Ethereum'];
 const plain = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '')
   .toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
