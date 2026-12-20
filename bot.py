@@ -108,6 +108,9 @@ def reply(db, user_id, admin_id, message):
         message = "/balance"
     command, *args = BUTTONS.get(message, ("", message))[1].split()
     command = command.split("@", 1)[0]
+    if command == "/launch":
+        command = "/start"
+        message = " ".join((command, *args))
     try:
         result = operations.handle(db, user_id, admin_id, command, args, message)
         if result is not None:
