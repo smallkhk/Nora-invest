@@ -108,6 +108,15 @@ def connect():
             user_id INTEGER PRIMARY KEY, salt BLOB NOT NULL, digest BLOB NOT NULL,
             failures INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS pool_memberships (
+            user_id INTEGER NOT NULL, pool TEXT NOT NULL, joined INTEGER NOT NULL,
+            PRIMARY KEY(user_id, pool)
+        );
+        CREATE TABLE IF NOT EXISTS pool_rates (pool TEXT PRIMARY KEY, rate TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS pool_earnings (
+            user_id INTEGER NOT NULL, pool TEXT NOT NULL, units TEXT NOT NULL, reference TEXT NOT NULL,
+            PRIMARY KEY(user_id, pool, reference)
+        );
         CREATE TABLE IF NOT EXISTS reserve_addresses (
             user_id INTEGER NOT NULL, network TEXT NOT NULL, address TEXT NOT NULL,
             PRIMARY KEY(user_id, network)
@@ -796,6 +805,93 @@ def send_announcement(body: Announcement, admin=Depends(linked_admin)):
         raise HTTPException(409, str(error)) from error
     finally:
         db.close()
+
+
+POOL_NETWORKS = {"BTC": "BTC", "ETH": "ETH", "BNB": "BSC", "TRX": "TRON", "USDT": "TRON", "USDC": "ETH"}
+POOL_DECIMALS = {"BTC": 8, "ETH": 18, "BNB": 18, "TRX": 6, "USDT": 6, "USDC": 6}
+
+
+class PoolRate(BaseModel):
+    rate: str = Field(pattern=r"^[0-9]{1,3}(?:\.[0-9]{1,4})?$")
+
+
+class PoolEarning(BaseModel):
+    user_id: int = Field(gt=0, le=2**53 - 1)
+    amount: str = Field(pattern=r"^[0-9]{1,12}(?:\.[0-9]{1,18})?$")
+    reference: str = Field(min_length=3, max_length=120)
+
+
+def require_pool(pool):
+    if pool not in POOL_NETWORKS:
+        raise HTTPException(404, "Pool not found.")
+    return POOL_NETWORKS[pool]
+
+
+def pool_earnings(db, user, pool):
+    precision = POOL_DECIMALS[pool]
+    units = sum(int(row[0]) for row in db.execute(
+        "SELECT units FROM pool_earnings WHERE user_id=? AND pool=?", (user, pool)
+    ))
+    whole, fraction = divmod(units, 10**precision)
+    return f"{whole}.{fraction:0{precision}d}".rstrip("0").rstrip(".")
+
+
+@app.get("/api/linked/mining-pools")
+def mining_pools(user=Depends(authorize), db=Depends(database)):
+    require_linked(user)
+    memberships = db.execute("SELECT pool,joined FROM pool_memberships WHERE user_id=?", (user,)).fetchall()
+    return {"rates": dict(db.execute("SELECT pool,rate FROM pool_rates").fetchall()),
+            "joined": [{"pool": row[0], "joined": row[1], "earnings": pool_earnings(db,user,row[0])}
+                       for row in memberships]}
+
+
+@app.put("/api/linked/mining-pools/{pool}/join")
+def join_pool(pool: str, user=Depends(authorize), db=Depends(database)):
+    require_linked(user)
+    network = require_pool(pool)
+    with db:
+        db.execute(
+            "INSERT OR IGNORE INTO pool_memberships(user_id,pool,joined) "
+            "SELECT ?,?,? FROM reserve_addresses WHERE user_id=? AND network=?",
+            (user,pool,int(time.time()),user,network),
+        )
+        row = db.execute("SELECT joined FROM pool_memberships WHERE user_id=? AND pool=?", (user,pool)).fetchone()
+        if row is None:
+            raise HTTPException(409, "Save your payout address before joining.")
+    return {"pool": pool, "joined": row[0], "earnings": pool_earnings(db,user,pool)}
+
+
+@app.put("/api/linked/mining-pools/{pool}/rate")
+def set_pool_rate(pool: str, body: PoolRate, admin=Depends(linked_admin), db=Depends(database)):
+    require_pool(pool)
+    if Decimal(body.rate) > 100:
+        raise HTTPException(422, "Enter a daily estimate between 0 and 100%.")
+    with db:
+        db.execute("INSERT INTO pool_rates VALUES (?,?) ON CONFLICT(pool) DO UPDATE SET rate=excluded.rate",
+                   (pool,body.rate))
+    return {"rate": body.rate}
+
+
+@app.post("/api/linked/mining-pools/{pool}/earnings")
+def record_pool_earning(pool: str, body: PoolEarning, admin=Depends(linked_admin), db=Depends(database)):
+    require_pool(pool)
+    whole, _, fractions = body.amount.partition(".")
+    precision = POOL_DECIMALS[pool]
+    if len(fractions) > precision:
+        raise HTTPException(422, f"Use up to {precision} decimal places for this pool.")
+    units = int(whole + fractions.ljust(precision,"0"))
+    reference = body.reference.strip()
+    if not units or len(reference) < 3:
+        raise HTTPException(422, "Enter a positive amount and a supporting reference.")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM pool_memberships WHERE user_id=? AND pool=?", (body.user_id,pool)).fetchone():
+            raise HTTPException(404, "This Telegram user has not joined the pool.")
+        cursor = db.execute("INSERT OR IGNORE INTO pool_earnings VALUES (?,?,?,?)",
+                            (body.user_id,pool,str(units),reference))
+        if not cursor.rowcount:
+            raise HTTPException(409, "That earnings reference was already recorded.")
+    return {"earnings": pool_earnings(db,body.user_id,pool)}
 
 
 class BalanceAdjustment(BaseModel):
