@@ -210,6 +210,9 @@ function App(){
  <small>{profile.demo?`Fixed demo prices · ${portfolio?.prices.timestamp?.slice(0,10)} · stale`:"Tap an asset to see its balance and activity."}</small></section>
  <div className="greeting"><div><h2>Hello, {profile.name.split(' ')[0]}</h2><p className="muted">Account · {profile.identity}</p></div><button aria-label="Refresh balances" onClick={()=>void run(()=>load())}><RefreshCw size={17}/></button></div>
  <div className="quick"><button onClick={()=>{setMode('deposit');setLinkedMode('deposit');switchPage('Wallet');}}><ArrowDownLeft size={19}/> {profile.demo?"Deposit demo funds":"Deposit"}</button><button onClick={()=>switchPage('Support')}><CircleHelp size={19}/> Get help</button></div>
+ {!profile.demo&&<section className="card"><div className="section-head">
+   <h2>Mining Pool</h2><button onClick={()=>switchPage('MiningPool')}>Open pool</button>
+ </div><p className="muted">Choose a network and save your payout address.</p></section>}
  {charts()}{balances()}<section className="card"><h2>Recent activity</h2><p className="muted">Review your ledger and request receipts.</p><button onClick={()=>switchPage('Activity')}>View activity</button></section>
  {!profile.demo&&<>
    <LaunchCoin api={api} admin={profile.can_brand}/>
@@ -247,6 +250,12 @@ function App(){
  {page==='Support'&&!profile.demo&&<LinkedInbox api={api} admin={false} requestId={supportRequest} initialTicket={supportTicket}/>}
  {page==='Support'&&profile.demo&&<><h1>Support</h1><section className="card"><h2>Demo help</h2><p className="muted">No real payments or identity documents are accepted in this demo. Use a ticket to report an issue.</p></section><section className="card"><h2>Your tickets</h2>{tickets.map(t=><button className="item" key={t.id} onClick={()=>void run(async()=>setTicket(await api<Ticket>('/api/support/tickets/'+t.id)))}><span><b>{t.subject}</b><small>{t.status}</small></span><ChevronRight size={18}/></button>)}
  {ticket?<><h3>{ticket.subject}</h3>{ticket.messages?.map(m=><div className="receipt" key={m.id}><small>{m.staff?'Staff':'You'} · {m.created}</small><p>{m.body}</p></div>)}{ticket.status!=='resolved'&&<form onSubmit={e=>{e.preventDefault();void run(async()=>{setTicket(await post<Ticket>('/api/support/tickets/'+ticket.id+'/messages',{body:message}));setMessage('');});}}><label>Reply<textarea value={message} onChange={e=>setMessage(e.target.value)} required/></label><button className="primary" disabled={busy}>Send reply</button></form>}<button onClick={()=>{setTicket(undefined);setMessage('');}}>New ticket</button></>:<form onSubmit={e=>{e.preventDefault();void run(async()=>{setTicket(await post<Ticket>('/api/support/tickets',{subject,body:message}));setTickets(await api<Ticket[]>('/api/support/tickets'));setSubject('');setMessage('');});}}><label>Subject<input required value={subject} onChange={e=>setSubject(e.target.value)}/></label><label>Message<textarea required value={message} onChange={e=>setMessage(e.target.value)}/></label><button className="primary" disabled={busy}>Create ticket</button></form>}</section></>}
+ {page==='MiningPool'&&!profile.demo&&<>
+   <button onClick={()=>switchPage('Home')}>← Home</button>
+   <h1>Mining Pool</h1>
+   <p className="muted">Payout setup. Earnings will appear once confirmed by the admin.</p>
+   <ReserveAddresses api={api} embedded/>
+ </>}
  {page==='Reserve'&&!profile.demo&&<ReserveAddresses api={api}/>}
  {page==='TokenLaunch'&&profile.can_brand&&<><button onClick={()=>switchPage('Profile')}>← Admin settings</button>
    <h1>Token launch</h1><LaunchWallet api={api} onPublished={()=>switchPage('Home')}/></>}

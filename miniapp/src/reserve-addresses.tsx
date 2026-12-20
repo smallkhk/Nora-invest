@@ -9,7 +9,7 @@ const endpoint = '/api/linked/reserve-addresses';
 const labels = {ETH: 'Ethereum', BSC: 'BNB Smart Chain', BTC: 'Bitcoin'};
 const ids = {ETH: 1, BSC: 56};
 
-export function ReserveAddresses({api}: {api: Api}) {
+export function ReserveAddresses({api, embedded = false}: {api: Api; embedded?: boolean}) {
   const [network, setNetwork] = useState<Network>('ETH');
   const [addresses, setAddresses] = useState<AddressRow[]>([]);
   const [projectId, setProjectId] = useState('');
@@ -82,7 +82,7 @@ export function ReserveAddresses({api}: {api: Api}) {
   }
 
   return <section className="card">
-    <h1>Reserve payout addresses</h1>
+    {embedded ? <h2>Reserve payout addresses</h2> : <h1>Reserve payout addresses</h1>}
     <p className="muted">Save a destination for future payouts. No fee and no funds move when you save.</p>
     {error && <p role="alert">{error}</p>}
     {saved && <p role="status"><b>Address added to reserve</b> · {labels[saved.network]}</p>}
