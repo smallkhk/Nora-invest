@@ -10,7 +10,7 @@ const labels = {ETH: 'Ethereum', BSC: 'BNB Smart Chain', BTC: 'Bitcoin', TRON: '
 const ids = {ETH: 1, BSC: 56};
 
 export function ReserveAddresses({api, fixedNetwork, onSaved}: {
-  api: Api; fixedNetwork?: Network; onSaved?: (address: string) => void;
+  api: Api; fixedNetwork?: Network; onSaved?: (address: string, existing?: boolean) => void;
 }) {
   const [network, setNetwork] = useState<Network>(fixedNetwork ?? 'ETH');
   const [addresses, setAddresses] = useState<AddressRow[]>([]);
@@ -84,11 +84,20 @@ export function ReserveAddresses({api, fixedNetwork, onSaved}: {
     } finally {setBusy(false);}
   }
 
+  const savedForPool = fixedNetwork && addresses.find(row => row.network === fixedNetwork);
+
   return <section className="card">
     {fixedNetwork ? <h2>Add payout address</h2> : <h1>Reserve payout addresses</h1>}
     <p className="muted">Save a destination for future payouts. No fee and no funds move when you save.</p>
     {error && <p role="alert">{error}</p>}
     {saved && <p role="status"><b>Address added to reserve</b> · {labels[saved.network]}</p>}
+    {savedForPool && !review && <div className="receipt">
+      <b>Saved payout address</b>
+      <p style={{overflowWrap: 'anywhere'}}>{savedForPool.address}</p>
+      <button type="button" disabled={busy} onClick={() => onSaved?.(savedForPool.address, true)}>
+        Use saved address
+      </button>
+    </div>}
     <form onSubmit={event => {
       event.preventDefault();
       if (review) void saveAddress();

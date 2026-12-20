@@ -23,6 +23,7 @@ export function MiningPool({api, goHome}: {api: Api; goHome: () => void}) {
   const [pool, setPool] = useState<Pool>();
   const [step, setStep] = useState<'terms' | 'address' | 'reserve'>('terms');
   const [saved, setSaved] = useState('');
+  const [reused, setReused] = useState(false);
   const reset = () => {setPool(undefined); setStep('terms'); setSaved('');};
 
   return <div className="mining-page" style={pool ? {'--pool-accent': pool.accent} as CSSProperties : undefined}>
@@ -64,9 +65,9 @@ export function MiningPool({api, goHome}: {api: Api; goHome: () => void}) {
         <button className="pool-primary" onClick={()=>setStep('address')}><Wallet size={17}/> Add payout address</button>
       </section>}
       {step === 'address' && <ReserveAddresses api={api} fixedNetwork={pool.network}
-        onSaved={address=>{setSaved(address);setStep('reserve');}}/>}
+        onSaved={(address, existing)=>{setSaved(address);setReused(existing ?? false);setStep('reserve');}}/>}
       {step === 'reserve' && <section className="pool-surface">
-        <p className="pool-confirmed" role="status"><CheckCircle2 size={19}/> Address added to reserve</p>
+        <p className="pool-confirmed" role="status"><CheckCircle2 size={19}/> {reused ? 'Using saved reserve address' : 'Address added to reserve'}</p>
         <p className="pool-address">{saved}</p>
         <div className="pool-preview-balance"><Layers3 size={24}/><div><h2>Reserve pool preview</h2>
           <p>Illustrative balance</p><strong>${pool.reserve}</strong></div></div>
