@@ -289,8 +289,20 @@ def reserve_addresses(user=Depends(authorize), db=Depends(database)):
 def add_reserve_address(body: PayoutAddress, user=Depends(authorize), db=Depends(database)):
     require_linked(user)
     body.address = body.address.strip()
-    check_address(body)
-    if body.network != "BTC" and int(body.address, 16) == 0:
+    if body.network == "TRON":
+        alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+        if not re.fullmatch(r"T[1-9A-HJ-NP-Za-km-z]{33}", body.address):
+            raise HTTPException(422, "Use a valid Tron mainnet address.")
+        number = 0
+        for character in body.address:
+            number = number * 58 + alphabet.index(character)
+        data = number.to_bytes(25, "big")
+        payload, checksum = data[:-4], data[-4:]
+        if payload[0] != 0x41 or hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4] != checksum:
+            raise HTTPException(422, "Use a valid Tron mainnet address.")
+    else:
+        check_address(body)
+    if body.network in {"ETH", "BSC"} and int(body.address, 16) == 0:
         raise HTTPException(422, "Use a nonzero payout address.")
     with db:
         db.execute(

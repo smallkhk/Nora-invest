@@ -1,0 +1,35 @@
+.mining-page{--pool-accent:#97f1c2;--pool-bg:#111b23;--pool-line:#31404a;color:#f2f7f4}
+.mining-page button.pool-back{display:inline-flex;gap:8px;align-items:center;margin-bottom:16px}
+.pool-hero{min-height:154px;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:19px;border:1px solid #396455;border-radius:18px;background:linear-gradient(120deg,#102c2a,#11232b 78%);overflow:hidden}
+.pool-hero h1,.pool-detail-header h1{margin:0;color:#f3fcf7;letter-spacing:-.04em;font-size:clamp(24px,7vw,38px);line-height:1.05}
+.pool-hero p,.pool-detail-header p{color:#c2d5ce;margin:9px 0 0;line-height:1.4}
+.pool-hero-mark{display:grid;place-items:center;flex:0 0 70px;height:70px;color:#9bf7c8;background:#21463e;border:1px solid #569476;border-radius:16px;transform:rotate(-9deg)}
+.pool-section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:22px 0 9px}
+.pool-section-title h2{margin:0;font-size:18px}
+.pool-section-title span,.pool-chain,.pool-tile-yield span{color:#b8c6cb;font-size:.76rem}
+.pool-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.mining-page button.pool-tile{display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:5px;min-width:0;min-height:142px;padding:12px;color:#f2f7f4;background:linear-gradient(155deg,#192831,var(--pool-bg));border:1px solid var(--pool-line);border-top:2px solid var(--pool-accent);border-radius:13px}
+.pool-tile:focus-visible,.pool-primary:focus-visible{outline:2px solid white;outline-offset:3px}
+.pool-tile-top{display:flex;align-items:center;justify-content:space-between;color:var(--pool-accent)}
+.pool-coin{display:inline-grid;place-items:center;width:42px;height:42px;flex:0 0 42px;background:#25323c;border-radius:50%}
+.pool-coin img{object-fit:contain}
+.pool-tile-yield{display:flex;justify-content:space-between;align-items:baseline;gap:4px;margin-top:auto;border-top:1px solid var(--pool-line);padding-top:7px}
+.pool-tile-yield b{color:var(--pool-accent);font-variant-numeric:tabular-nums}
+.pool-detail-header{display:flex;gap:12px;align-items:center;margin:4px 0 18px}
+.pool-steps{list-style:none;display:flex;gap:6px;justify-content:space-between;padding:0;margin:0 0 14px}
+.pool-steps li{display:flex;align-items:center;gap:4px;color:#bfccce;font-size:.8rem}
+.pool-steps span{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#263944}
+.pool-steps li[aria-current] span{background:var(--pool-accent);color:#102520;font-weight:700}
+.pool-surface{padding:16px;background:var(--pool-bg);border:1px solid var(--pool-line);border-radius:15px}
+.pool-surface h2{margin-top:0}
+.pool-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pool-facts div{padding:8px;background:#20313b;border-radius:8px}
+.pool-facts dt,.pool-disclosure{font-size:.8rem;color:#bbcbd1}
+.pool-facts dd{margin:6px 0 0;color:var(--pool-accent);font-weight:750;font-variant-numeric:tabular-nums}
+.mining-page button.pool-primary{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;margin-top:13px;background:var(--pool-accent);color:#102520;font-weight:750}
+.pool-confirmed{display:flex;align-items:center;gap:8px;color:#a4f6c6;font-weight:750}
+.pool-address{font-size:.8rem;overflow-wrap:anywhere}
+.pool-preview-balance{display:flex;align-items:center;gap:14px;padding:15px;background:#20313b;border-radius:11px;color:var(--pool-accent)}
+.pool-preview-balance h2,.pool-preview-balance p{margin:0 0 4px}
+.pool-preview-balance p{color:#bbcbd1;font-size:.8rem}
+.pool-preview-balance strong{font-size:1.65rem;font-variant-numeric:tabular-nums}

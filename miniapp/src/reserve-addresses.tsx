@@ -2,15 +2,17 @@ import {useEffect, useState} from 'react';
 import {walletChainId} from './launch-network';
 
 type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
-type Network = 'ETH' | 'BSC' | 'BTC';
+export type Network = 'ETH' | 'BSC' | 'BTC' | 'TRON';
 type AddressRow = {network: Network; address: string};
 type Wallet = {request(args: {method: string}): Promise<unknown>};
 const endpoint = '/api/linked/reserve-addresses';
-const labels = {ETH: 'Ethereum', BSC: 'BNB Smart Chain', BTC: 'Bitcoin'};
+const labels = {ETH: 'Ethereum', BSC: 'BNB Smart Chain', BTC: 'Bitcoin', TRON: 'Tron (TRC-20)'};
 const ids = {ETH: 1, BSC: 56};
 
-export function ReserveAddresses({api, embedded = false}: {api: Api; embedded?: boolean}) {
-  const [network, setNetwork] = useState<Network>('ETH');
+export function ReserveAddresses({api, fixedNetwork, onSaved}: {
+  api: Api; fixedNetwork?: Network; onSaved?: (address: string) => void;
+}) {
+  const [network, setNetwork] = useState<Network>(fixedNetwork ?? 'ETH');
   const [addresses, setAddresses] = useState<AddressRow[]>([]);
   const [projectId, setProjectId] = useState('');
   const [address, setAddress] = useState('');
@@ -28,7 +30,7 @@ export function ReserveAddresses({api, embedded = false}: {api: Api; embedded?: 
   }, [api]);
 
   async function connect() {
-    if (network === 'BTC') return;
+    if (network !== 'ETH' && network !== 'BSC') return;
     const chain = ids[network];
     setBusy(true);
     setError('');
@@ -76,13 +78,14 @@ export function ReserveAddresses({api, embedded = false}: {api: Api; embedded?: 
       setSaved(result);
       setReview(false);
       setAddress('');
+      onSaved?.(result.address);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save the address.');
     } finally {setBusy(false);}
   }
 
   return <section className="card">
-    {embedded ? <h2>Reserve payout addresses</h2> : <h1>Reserve payout addresses</h1>}
+    {fixedNetwork ? <h2>Add payout address</h2> : <h1>Reserve payout addresses</h1>}
     <p className="muted">Save a destination for future payouts. No fee and no funds move when you save.</p>
     {error && <p role="alert">{error}</p>}
     {saved && <p role="status"><b>Address added to reserve</b> · {labels[saved.network]}</p>}
@@ -91,19 +94,19 @@ export function ReserveAddresses({api, embedded = false}: {api: Api; embedded?: 
       if (review) void saveAddress();
       else if (address.trim()) {setError(''); setReview(true);}
     }}>
-      <label>Network<select disabled={busy || review} value={network} onChange={event => {
+      {fixedNetwork ? <p><b>{labels[network]}</b> mainnet</p> : <label>Network<select disabled={busy || review} value={network} onChange={event => {
         setNetwork(event.target.value as Network); setAddress(''); setError(''); setSaved(undefined);
       }}>
         {Object.entries(labels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-      </select></label>
+      </select></label>}
       <label>Payout address<input required maxLength={100} autoComplete="off" spellCheck={false}
         readOnly={review || busy} value={address} onChange={event => {setAddress(event.target.value); setSaved(undefined);}}/></label>
-      {!review && network !== 'BTC' && <button type="button" disabled={busy} onClick={() => void connect()}>Connect wallet</button>}
+      {!review && (network === 'ETH' || network === 'BSC') && <button type="button" disabled={busy} onClick={() => void connect()}>Connect wallet</button>}
       {review && <p>Confirm this address on <b>{labels[network]} mainnet</b>.</p>}
       <button className="primary" disabled={busy || !address.trim()}>{review ? 'Save address' : 'Review address'}</button>
       {review && <button type="button" disabled={busy} onClick={() => setReview(false)}>Edit address</button>}
     </form>
-    {!!addresses.length && <div className="stack">
+    {!fixedNetwork && !!addresses.length && <div className="stack">
       <h2>Saved addresses</h2>
       {addresses.map(row => <div className="receipt" key={row.network}><b>{labels[row.network]}</b>
         <p style={{overflowWrap: 'anywhere'}}>{row.address}</p></div>)}
