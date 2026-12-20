@@ -20,6 +20,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+import httpx
 from PIL import Image, ImageOps
 from starlette.concurrency import run_in_threadpool
 
@@ -485,15 +486,45 @@ def normalize_token_logo(data):
         raise HTTPException(422, "Choose a PNG, JPEG, or WebP image up to 4096 pixels per side.") from error
 
 
-@app.put("/api/linked/launch-coin/logo/{chain}/{contract}")
-async def save_token_logo(chain: str, contract: str, request: Request,
-                          admin=Depends(linked_admin), db=Depends(database)):
+async def read_token_image(request: Request):
     payload = bytearray()
     async for chunk in request.stream():
         if len(payload) + len(chunk) > 2 * 1024 * 1024:
             raise HTTPException(413, "The image must be 2 MB or smaller.")
         payload.extend(chunk)
-    png = await run_in_threadpool(normalize_token_logo, payload)
+    return await run_in_threadpool(normalize_token_logo, payload)
+
+
+@app.post("/api/linked/launch-wallet/flap-metadata")
+async def upload_flap_metadata(request: Request, creator: str = Query(pattern=r"^0x[0-9a-fA-F]{40}$"),
+                               description: str = Query(default="", max_length=100),
+                               admin=Depends(linked_admin)):
+    png = await read_token_image(request)
+    operations = {
+        "query": "mutation Create($file: Upload!, $meta: MetadataInput!) { create(file: $file, meta: $meta) }",
+        "variables": {"file": None, "meta": {"description": description.strip(),
+            "website": None, "twitter": None, "telegram": None, "creator": creator.lower()}},
+    }
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post("https://funcs.flap.sh/api/upload", files={
+                "operations": (None, json.dumps(operations)),
+                "map": (None, '{"0":["variables.file"]}'),
+                "0": ("token-logo.png", png, "image/png"),
+            })
+            response.raise_for_status()
+            result = response.json()["data"]["create"]
+            if not isinstance(result, str) or not re.fullmatch(r"(?:b[a-z2-7]{30,100}|Qm[1-9A-HJ-NP-Za-km-z]{44})", result):
+                raise ValueError("Flap returned an invalid CID")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        raise HTTPException(502, "Flap could not accept the token branding. Try again shortly.") from error
+    return {"cid": result}
+
+
+@app.put("/api/linked/launch-coin/logo/{chain}/{contract}")
+async def save_token_logo(chain: str, contract: str, request: Request,
+                          admin=Depends(linked_admin), db=Depends(database)):
+    png = await read_token_image(request)
     revision = hashlib.sha256(png).hexdigest()[:16]
     with db:
         saved = db.execute(

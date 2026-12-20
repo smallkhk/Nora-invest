@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {createPublicClient, encodeFunctionData, getContractAddress, http, keccak256,
   parseAbi, parseEther, toHex, zeroAddress, zeroHash, type Address, type EIP1193Provider, type Hex} from 'viem';
 import {bsc} from 'viem/chains';
@@ -33,12 +33,17 @@ async function candidate() {
   throw new Error('No launch address found. Try again.');
 }
 
-export default function FlapLaunch({provider, address, onBsc}: {
+export default function FlapLaunch({api, provider, address, onBsc}: {
+  api: <T>(path: string, options?: RequestInit) => Promise<T>;
   provider?: EIP1193Provider; address?: Address; onBsc: boolean;
 }) {
   const [name, setName] = useState('');
   const [ticker, setTicker] = useState('');
-  const [cid, setCid] = useState('');
+  const [logo, setLogo] = useState<File>();
+  const [preview, setPreview] = useState('');
+  const [description, setDescription] = useState('');
+  const [firstBuy, setFirstBuy] = useState('0');
+  const [uploaded, setUploaded] = useState<{key: string; cid: string}>();
   const [review, setReview] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -47,8 +52,34 @@ export default function FlapLaunch({provider, address, onBsc}: {
   const [confirmed, setConfirmed] = useState(false);
   const safeName = name.trim();
   const symbol = ticker.trim().toUpperCase();
-  const metadata = cid.trim();
-  const valid = ownBrand(safeName, symbol) && /^(?:b[a-z2-7]{30,100}|Qm[1-9A-HJ-NP-Za-km-z]{44})$/.test(metadata);
+  const brandingKey = JSON.stringify([address, description.trim(), logo?.name, logo?.lastModified, logo?.size]);
+  const metadata = uploaded?.key === brandingKey ? uploaded.cid : undefined;
+  const validBuy = /^[0-9]{1,8}(\.[0-9]{1,18})?$/.test(firstBuy.trim());
+  const valid = ownBrand(safeName, symbol) && !!logo && validBuy;
+
+  useEffect(() => {
+    if (!logo) {setPreview(''); return;}
+    const url = URL.createObjectURL(logo);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [logo]);
+
+  async function prepareBranding() {
+    if (!logo || !address || !valid) return;
+    setError('');
+    if (metadata) {setReview(true); return;}
+    setStatus('Uploading your branding to Flap…');
+    try {
+      const search = new URLSearchParams({creator: address, description: description.trim()});
+      const result = await api<{cid: string}>('/api/linked/launch-wallet/flap-metadata?' + search, {
+        method: 'POST', body: logo, headers: {'Content-Type': 'application/octet-stream'},
+      });
+      setUploaded({key: brandingKey, cid: result.cid});
+      setReview(true);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Flap could not receive the branding.');
+    } finally {setStatus('');}
+  }
 
   async function verify(tx: Hex, expected: Address) {
     const receipt = await rpc.waitForTransactionReceipt({hash: tx, confirmations: 2, timeout: 90000});
@@ -60,24 +91,25 @@ export default function FlapLaunch({provider, address, onBsc}: {
   }
 
   async function launch() {
-    if (!provider || !address || !valid || !onBsc || hash) return;
+    if (!provider || !address || !valid || !metadata || !onBsc || hash) return;
     const owner = address;
+    const purchase = parseEther(firstBuy.trim());
     setError('');
     setStatus('Preparing the Flap launch…');
     try {
       const {address: expected, salt} = await candidate();
       const params = {name: safeName, symbol, meta: metadata, dexThresh: 1, salt, migratorType: 3,
-        quoteToken: zeroAddress, quoteAmt: 0n, permitData: '0x', extensionID: zeroHash, extensionData: '0x',
+        quoteToken: zeroAddress, quoteAmt: purchase, permitData: '0x', extensionID: zeroHash, extensionData: '0x',
         dexId: 0, buyTaxRate: 0, sellTaxRate: 0, taxDuration: 0n, antiFarmerDuration: 0n,
         commissionReceiver: zeroAddress, tokenVersion: 7,
         feeConfigs: [{...emptyFee, feeType: 2, bps: 10000, minimumShareBalance: parseEther('10000')},
           emptyFee, emptyFee, emptyFee]} as const;
       const data = encodeFunctionData({abi, functionName: 'newTokenV7', args: [params]});
       const simulation = await rpc.simulateContract({address: portal, abi, functionName: 'newTokenV7',
-        args: [params], account: owner, value: 0n});
+        args: [params], account: owner, value: purchase});
       if (simulation.result.toLowerCase() !== expected.toLowerCase()) throw new Error('Flap returned an unexpected token address.');
       const [gas, nonce, chain, accounts] = await Promise.all([
-        rpc.estimateGas({account: owner, to: portal, data, value: 0n}),
+        rpc.estimateGas({account: owner, to: portal, data, value: purchase}),
         rpc.getTransactionCount({address: owner, blockTag: 'pending'}),
         provider.request({method: 'eth_chainId'}), provider.request({method: 'eth_accounts'}),
       ]);
@@ -87,7 +119,7 @@ export default function FlapLaunch({provider, address, onBsc}: {
       setToken(expected);
       setStatus('Review the Flap transaction in your wallet…');
       const tx = await provider.request({method: 'eth_sendTransaction', params: [{
-        from: owner, to: portal, data, value: '0x0', chainId: BSC_CHAIN_HEX,
+        from: owner, to: portal, data, value: toHex(purchase), chainId: BSC_CHAIN_HEX,
         nonce: toHex(nonce), gas: toHex(gas * 120n / 100n),
       }]});
       setHash(tx);
@@ -100,19 +132,30 @@ export default function FlapLaunch({provider, address, onBsc}: {
 
   return <section className="receipt">
     <h3>Launch a non-tax token on Flap</h3>
-    <p className="muted">BNB Smart Chain · 1 billion supply · BNB curve · no creator buy · PancakeSwap Infinity after graduation</p>
+    <p className="muted">BNB Smart Chain · 1 billion supply · BNB curve · PancakeSwap Infinity after graduation</p>
     <fieldset disabled={!!status || review || !!hash}>
       <label>Token name<input maxLength={48} value={name} onChange={e => setName(e.target.value)}/></label>
       <label>Ticker<input maxLength={10} value={ticker} onChange={e => setTicker(e.target.value)}/></label>
-      <label>Flap metadata CID<input maxLength={110} value={cid} onChange={e => setCid(e.target.value)}/></label>
+      <label>Token logo<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e => {
+        const file = e.target.files?.[0];
+        setUploaded(undefined);
+        if (file && file.size > 2 * 1024 * 1024) {
+          e.target.value = ''; setLogo(undefined); setError('Choose an image under 2 MB.'); return;
+        }
+        setError(''); setLogo(file);
+      }}/></label>
+      {preview && <img src={preview} alt="Token logo preview" width={72} height={72}/>}
+      <label>Description<textarea maxLength={100} value={description} onChange={e => setDescription(e.target.value)}/></label>
+      <label>Optional first buy (BNB)<input inputMode="decimal" value={firstBuy} onChange={e => setFirstBuy(e.target.value)}/></label>
     </fieldset>
-    <p className="muted">Use distinct branding and the CID returned by Flap’s metadata upload. Gas is paid in BNB.</p>
-    {review && !hash && <p>Launch {safeName} ({symbol}) with original branding? The wallet will show the mainnet transaction.</p>}
-    {!review && !hash && <button disabled={!valid} onClick={() => setReview(true)}>Review Flap launch</button>}
+    <p className="muted">Use distinct branding. Nora Invest uploads the logo and description to Flap. Enter 0 to skip the first buy. BNB gas is separate.</p>
+    {review && !hash && <p>Launch {safeName} ({symbol}) with a first buy of {firstBuy.trim()} BNB? Your wallet will show the gas fee.</p>}
+    {!review && !hash && <button disabled={!valid || !onBsc || !address || !!status} onClick={() => void prepareBranding()}>Upload branding and review</button>}
     {review && !hash && <>
       <button disabled={!onBsc || !address || !!status} onClick={() => void launch()}>Confirm in wallet</button>
       <button disabled={!!status} onClick={() => setReview(false)}>Edit</button>
     </>}
+    {metadata && <p className="muted">Branding uploaded to Flap.</p>}
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
     {hash && <p><a href={`https://bscscan.com/tx/${hash}`} target="_blank" rel="noreferrer">Launch transaction ↗</a></p>}

@@ -26,7 +26,7 @@ async function identity(wallet: Wallet) {
 
 export function LaunchWallet({api, onPublished}: {api: Api; onPublished: () => void}) {
   const [showTest, setShowTest] = useState(false);
-  const [showFlap, setShowFlap] = useState(false);
+  const [showFlap, setShowFlap] = useState(true);
   const [connection, setConnection] = useState<Connection>();
   const [account, setAccount] = useState<Awaited<ReturnType<typeof identity>>>();
   const [error, setError] = useState('');
@@ -170,7 +170,7 @@ export function LaunchWallet({api, onPublished}: {api: Api; onPublished: () => v
       {showFlap ? 'Hide Flap launch' : 'Launch on Flap'}
     </button>
     {showFlap && <Suspense fallback={<p>Loading Flap launch…</p>}>
-      <FlapLaunch provider={connection?.wallet as EIP1193Provider | undefined}
+      <FlapLaunch api={api} provider={connection?.wallet as EIP1193Provider | undefined}
         address={account?.address as Address | undefined} onBsc={account?.onBsc === true}/>
     </Suspense>}
   </div>;
